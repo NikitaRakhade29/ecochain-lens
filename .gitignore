@@ -1,0 +1,19 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Large Datasets & Local DBs
+*.db
+suppliers_5k.csv
+shipments_200k.csv
+
+# Environment variables & secrets
+.env
+.venv/
+env/
+venv/
+
+# IDE files
+.vscode/
+.idea/

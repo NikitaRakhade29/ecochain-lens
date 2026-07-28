@@ -1,0 +1,31 @@
+SUPPLIER_ID,SUPPLIER_NAME,COUNTRY,INDUSTRY,TRANSPORT_MODE,WEIGHT_TONS,DISTANCE_KM,REPORTED_CO2_TONS
+SUP-1001,Global Steel Corp,India,Steel,TRUCK,45.5,850.0,4.06
+SUP-1002,ChemTech Asia,China,Chemicals,SEA,120.0,6200.0,89.28
+SUP-1003,Apex Logistics,Japan,Electronics,AIR,15.0,4500.0,5.00
+SUP-1004,Sino Express,China,Textiles,TRUCK,30.0,1200.0,3.78
+SUP-1005,Euro Trans,Germany,Automotive,RAIL,80.0,1500.0,3.60
+SUP-1006,Nippon Energy,Japan,Electronics,SEA,200.0,8500.0,204.00
+SUP-1007,Bavaria Motors,Germany,Automotive,TRUCK,55.0,950.0,5.49
+SUP-1008,Vanguard Freight,USA,Logistics,AIR,25.0,5200.0,8.00
+SUP-1009,Delta Chemicals,USA,Chemicals,TRUCK,40.0,1100.0,4.62
+SUP-1010,Pacific Shipping,Vietnam,Textiles,SEA,150.0,4800.0,86.40
+SUP-1011,Bharat Materials,India,Steel,RAIL,95.0,1300.0,3.71
+SUP-1012,Shanghai Heavy,China,Manufacturing,SEA,300.0,9200.0,331.20
+SUP-1013,Rhein Metals,Germany,Steel,TRUCK,60.0,800.0,5.04
+SUP-1014,Tokyo Precision,Japan,Electronics,AIR,12.0,3800.0,22.80
+SUP-1015,Seoul Semiconductors,South Korea,Electronics,AIR,18.0,4200.0,37.80
+SUP-1016,Hanoi Garments,Vietnam,Textiles,SEA,110.0,5400.0,71.28
+SUP-1017,Santos Export,Brazil,Agriculture,SEA,250.0,9800.0,294.00
+SUP-1018,Indo Synthetic,India,Chemicals,TRUCK,35.0,1400.0,5.15
+SUP-1019,Krupp Industrial,Germany,Manufacturing,RAIL,120.0,1800.0,6.48
+SUP-1020,American Cargo,USA,Logistics,TRUCK,50.0,1600.0,8.40
+SUP-1021,Jiangsu Polymers,China,Chemicals,SEA,180.0,7200.0,155.52
+SUP-1022,Busan Maritime,South Korea,Logistics,SEA,220.0,8100.0,213.84
+SUP-1023,Frankfurt Auto,Germany,Automotive,TRUCK,42.0,650.0,2.87
+SUP-1024,Osaka Robotics,Japan,Electronics,AIR,10.0,4100.0,20.50
+SUP-1025,Deccan Power,India,Steel,RAIL,110.0,1600.0,5.28
+SUP-1026,Guangdong Supply,China,Textiles,SEA,140.0,6500.0,109.20
+SUP-1027,Sao Paulo Agro,Brazil,Agriculture,SEA,280.0,10500.0,352.80
+SUP-1028,Michigan Freight,USA,Automotive,TRUCK,65.0,1300.0,8.87
+SUP-1029,MeKong Trading,Vietnam,Textiles,SEA,90.0,4200.0,45.36
+SUP-1030,Essen Steelwork,Germany,Steel,RAIL,130.0,1400.0,5.46
