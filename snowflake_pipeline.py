@@ -3,10 +3,9 @@ import sys
 import snowflake.connector
 
 def run_snowflake_pipeline():
-    # 💡 Hardcode your credentials here if environment variables give password errors:
-    account = os.getenv("SNOWFLAKE_ACCOUNT", "wpc93005.us-east-1")
-    user = os.getenv("SNOWFLAKE_USER", "NIKITARAKHADE")
-    password = os.getenv("SNOWFLAKE_PASSWORD", "NikitaRakhade29")
+    account = os.getenv("SNOWFLAKE_ACCOUNT", "YOUR_ACCOUNT_IDENTIFIER")
+    user = os.getenv("SNOWFLAKE_USER", "YOUR_USERNAME")
+    password = os.getenv("SNOWFLAKE_PASSWORD", "YOUR_PASSWORD")
 
     # Parse app.snowflake.com/region/account URLs automatically
     if "app.snowflake.com/" in account:
