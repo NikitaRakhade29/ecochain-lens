@@ -4,6 +4,9 @@
 
 **EcoChain Lens** is an enterprise Big Data + AI platform built on **Snowflake Cloud Data Warehouse**, **Snowpark Python**, **Isolation Forest Machine Learning**, and **Generative AI**. It enables enterprises to calculate Scope 3 supply chain carbon emissions using DEFRA factor physics models, detect suspicious greenwashing under-reporting through hybrid anomaly detection, and generate executive audit dossiers.
 
+<img width="1844" height="882" alt="image" src="https://github.com/user-attachments/assets/92df7dd2-eac6-4de6-bebf-9d09b48ede21" />
+
+
 ---
 
 ## 📐 System Architecture
