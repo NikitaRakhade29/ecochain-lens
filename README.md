@@ -1,88 +1,158 @@
-# EcoChain Lens — AI-Powered Scope 3 Carbon Audit & Greenwashing Detection Platform
+# EcoChain Lens: Scope 3 Carbon Audit and Greenwashing Detection Platform
 
 ## Overview
 
-**EcoChain Lens** is an enterprise Big Data + AI platform built on **Snowflake Cloud Data Warehouse**, **Snowpark Python**, **Isolation Forest Machine Learning**, and **Generative AI**. It enables enterprises to calculate Scope 3 supply chain carbon emissions using DEFRA factor physics models, detect suspicious greenwashing under-reporting through hybrid anomaly detection, and generate executive audit dossiers.
+**EcoChain Lens** is a big data and AI prototype for auditing supply chain (Scope 3) carbon emissions. It is built on **Snowflake**, **Snowpark Python**, an **Isolation Forest** anomaly model, and a **generative AI** summarizer.
 
-<img width="1844" height="882" alt="image" src="https://github.com/user-attachments/assets/92df7dd2-eac6-4de6-bebf-9d09b48ede21" />
+The platform:
 
+- Calculates expected Scope 3 emissions from shipment records using **DEFRA emission factors**.
+- Flags suspicious under-reporting (possible greenwashing) with a hybrid of machine learning and a rule-based check.
+- Generates executive audit summaries through an LLM.
+- Presents everything in a multi-page Streamlit console.
+
+![EcoChain Lens dashboard screenshot](https://github.com/user-attachments/assets/92df7dd2-eac6-4de6-bebf-9d09b48ede21)
+
+> **Note:** The datasets in this repository are synthetic and were generated for demonstration and testing. They do not contain real company data.
 
 ---
 
-## 📐 System Architecture
+## System Architecture
 
 ```text
-CSV / Ingestion File ➔ Snowflake Stage (@CSV_STAGE) ➔ Snowpark In-Database CO₂ Transforms ➔ Isolation Forest ML (Risk Engine) ➔ GenAI Audit Dossier ➔ Streamlit Console
+CSV / Excel file -> Snowflake Stage (@CSV_STAGE) -> Snowpark CO2 Transforms -> Isolation Forest (Risk Engine) -> LLM Audit Summary -> Streamlit Console
 ```
 
-### Architecture Layer Breakdown
-
-| Layer | Component | Technical Role |
+| Layer | Component | Role |
 | :--- | :--- | :--- |
-| **Ingestion** | `@CSV_STAGE` / File Uploader | Ingests multi-tier supplier shipment transactions (CSV/Excel) |
-| **Cloud Storage** | **Snowflake DWH (`ECOCHAIN_DB`)** | Scalable columnar cloud warehouse managing 200,000+ shipment records |
-| **In-Database Compute** | **Snowpark Python API** | Executes distributed Scope 3 CO₂ calculations ($\text{Weight} \times \text{Distance} \times \text{DEFRA Factor}$) |
-| **Hybrid ML Engine** | **Isolation Forest (Scikit-Learn)** | Unsupervised multivariate anomaly detection + deterministic $\ge 40\%$ discrepancy rule |
-| **Audit Summarizer** | **Groq Cloud / LLM API** | Generates executive audit findings, CBAM penalty risk exposure, and action plans |
-| **Interface** | **Streamlit Console** | Multi-page enterprise console with Executive Dashboard, ML Engine, and Supply Grid |
+| Ingestion | `@CSV_STAGE` / file uploader | Loads supplier shipment transactions from CSV or Excel files |
+| Storage | Snowflake data warehouse (`ECOCHAIN_DB`) | Stores the shipment records (the synthetic dataset has 200,000 rows) |
+| In-database compute | Snowpark Python API | Calculates expected CO2 emissions inside Snowflake: `Weight x Distance x DEFRA emission factor` |
+| Risk engine | Isolation Forest (scikit-learn) + rule | Unsupervised multivariate anomaly detection, combined with a rule that flags a discrepancy of 40% or more |
+| Audit summarizer | Groq Cloud LLM API | Writes audit findings, possible CBAM risk exposure, and suggested actions |
+| Interface | Streamlit | Multi-page console with an Executive Dashboard, ML Engine, and Supply Grid |
 
 ---
 
-## ✨ Core Features
+## Features
 
-- ❄️ **Snowflake Cloud Warehouse**: Enterprise OLAP architecture with in-database Snowpark DataFrame compute.
-- 📐 **DEFRA Physics Math**: Calculates expected emissions across Air, Sea, Road Trucking, and Rail freight modes.
-- 🛡️ **Hybrid Risk Engine**: Combines 6-variable Isolation Forest ML with a deterministic 40% discrepancy threshold.
-- 📜 **Executive Audit Dossiers**: GenAI-powered compliance reports detailing root cause analysis and CBAM regulation risks.
-- 📡 **Real-Time Live Telemetry Stream**: Connects to Open-Meteo REST API for live global shipping port pollution monitoring.
-- 🎨 **Enterprise Pastel UI**: Multi-page dashboard with soft pastel color theme and isolated custom CSV/Excel uploader.
-
----
-
-## 📊 Anomaly Model Validation Performance
-
-Evaluated against a controlled validation dataset with 10% injected under-reporting anomalies:
-
-| Metric | Score | Performance Level |
-| :--- | :--- | :--- |
-| **Precision** | **71.4%** | High Quality |
-| **Recall** | **100.0%** | Zero False Negatives |
-| **F1-Score** | **83.3%** | Excellent |
+- **Snowflake warehouse:** Columnar storage with in-database Snowpark DataFrame processing.
+- **DEFRA-based emission model:** Calculates expected emissions for air, sea, road, and rail freight.
+- **Hybrid risk engine:** Combines a 6-feature Isolation Forest with a deterministic 40% discrepancy threshold.
+- **LLM audit summaries:** Generates a plain-language report covering likely causes and CBAM-related risk.
+- **Live telemetry (optional):** Pulls data from the Open-Meteo REST API to monitor pollution near global shipping ports.
+- **Custom uploader:** Lets users upload their own CSV or Excel shipment files.
 
 ---
 
-## ⚡ Quickstart & Execution
+## Model Validation
+
+The model was evaluated on a 100-row validation set (`validation_test_dataset.csv`) in which **10% of the records are injected under-reporting anomalies**.
+
+| Metric | Score |
+| :--- | :--- |
+| Precision | 71.4% |
+| Recall | 100.0% |
+| F1-score | 83.3% |
+
+The model caught all injected anomalies (no false negatives) but also flagged some normal records (false positives).
+
+> **Limitations:** The validation set is small and synthetic, so these scores show the approach works on controlled data. They are not a guarantee of performance on real supply chain data. The 200,000-row dataset created by `generate_dataset.py` is a separate dataset and uses a 5% injected anomaly rate.
+
+---
+
+## Getting Started
+
+### Prerequisites
+
+- Python 3.9 or later
+- A Snowflake account (optional; see the local option below)
+- A Groq API key for the LLM audit summaries
+
+### 1. Install dependencies
 
 ```bash
-# 1. Install dependencies
 pip install -r requirements.txt
+```
 
-# 2. Generate 200,000 transaction dataset
+### 2. Configure credentials
+
+Create a `.env` file (or set environment variables) with your own values. Never commit this file to GitHub.
+
+```bash
+GROQ_API_KEY=your_groq_api_key
+# Snowflake credentials, only needed for the cloud option
+SNOWFLAKE_ACCOUNT=your_account
+SNOWFLAKE_USER=your_user
+SNOWFLAKE_PASSWORD=your_password
+```
+
+### 3. Generate the dataset
+
+```bash
 python generate_dataset.py
+```
 
-# 3. Execute in-database processing (DuckDB or Snowflake)
+This creates a synthetic dataset of 200,000 shipment transactions.
+
+### 4. Process the data (choose one option)
+
+**Option A: Snowflake (cloud)**
+
+```bash
+# Run snowflake_setup.sql in Snowflake first to create the database, tables, and stage
+python snowflake_pipeline.py
+```
+
+**Option B: DuckDB (local, no Snowflake account needed)**
+
+```bash
 python duckdb_fallback.py
+```
 
-# 4. Run Machine Learning Isolation Forest model
+### 5. Train and run the anomaly model
+
+```bash
 python ml_isolation_forest.py
+```
 
-# 5. Launch Streamlit Executive Console
+### 6. Launch the dashboard
+
+```bash
 streamlit run app.py
 ```
 
 ---
 
-## 📁 Repository Directory Structure
+## Repository Structure
 
 ```text
 ecochain-lens/
-├── app.py                      # Streamlit 5-page enterprise dashboard UI
-├── snowflake_setup.sql         # Snowflake DWH DDL schema and stage creation
-├── snowflake_pipeline.py      # Snowpark Python pipeline & COPY INTO cloud loader
-├── duckdb_fallback.py          # Local offline OLAP fallback database engine
-├── ml_isolation_forest.py      # Scikit-Learn Isolation Forest risk model
-├── generate_dataset.py         # 200k synthetic dataset generator with 5% fraud
-├── validation_test_dataset.csv # Controlled 100-row validation dataset
-├── requirements.txt            # Python dependencies
-└── README.md                   # Project documentation
+├── app.py                       # Streamlit multi-page dashboard
+├── snowflake_setup.sql          # Snowflake schema and stage creation (DDL)
+├── snowflake_pipeline.py        # Snowpark pipeline and COPY INTO loader
+├── duckdb_fallback.py           # Local offline fallback using DuckDB
+├── ml_isolation_forest.py       # Isolation Forest risk model
+├── generate_dataset.py          # Generates 200k synthetic records (5% anomalies)
+├── validation_test_dataset.csv  # 100-row validation set (10% anomalies)
+├── requirements.txt             # Python dependencies
+└── README.md                    # Project documentation
 ```
+
+---
+
+## Tech Stack
+
+Python, Snowflake, Snowpark, DuckDB, scikit-learn (Isolation Forest), Groq LLM API, Streamlit, Open-Meteo API
+
+---
+
+## Disclaimer
+
+The LLM-generated audit summaries, including any CBAM risk statements, are informational only and are not legal, financial, or regulatory advice. Always verify results with a qualified professional.
+
+---
+
+## Author
+
+**Nikita Rakhade**: [LinkedIn](https://linkedin.com/in/nikita-rakhade) | [GitHub](https://github.com/NikitaRakhade29)
