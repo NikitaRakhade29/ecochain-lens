@@ -4,8 +4,42 @@ import numpy as np
 import requests
 import os
 import duckdb
+import altair as alt
 from sklearn.ensemble import IsolationForest
 import snowflake.connector
+
+# =============================================================
+# CONFIG: single source of truth for factors, thresholds, model
+# =============================================================
+# Emission factors in tonnes CO2 per tonne-km (i.e. DEFRA kg CO2e/tonne-km / 1000).
+# These MUST match generate_dataset.py, duckdb_fallback.py and snowflake_pipeline.py.
+# TODO: verify each value against the current official DEFRA/DESNZ conversion-factor file
+# and ideally load them from an emission_factors.csv (mode, factor, source, year).
+EMISSION_FACTORS = {
+    "AIR": 0.0005,
+    "TRUCK": 0.000105,
+    "RAIL": 0.00003,
+    "SEA": 0.000012,
+}
+
+# Risk thresholds (defined once; tune on labelled data before real use)
+HIGH_DISC_PCT = 40.0   # discrepancy % at/above which a supplier is HIGH RISK
+MED_DISC_PCT = 20.0    # discrepancy % at/above which a supplier is MEDIUM RISK
+HIGH_SCORE = 70
+MED_SCORE = 40
+
+# Isolation Forest settings
+CONTAMINATION = 0.10
+N_ESTIMATORS = 200
+FEATURE_COLS = [
+    "TOTAL_SHIPMENTS", "TOTAL_WEIGHT_TONS", "TOTAL_DISTANCE_KM",
+    "TOTAL_EXPECTED_CO2", "TOTAL_REPORTED_CO2", "CO2_DISCREPANCY_PCT",
+]
+
+# Columns an uploaded file must contain (nothing is invented if they are missing)
+REQUIRED_UPLOAD_COLUMNS = [
+    "SUPPLIER_ID", "TRANSPORT_MODE", "WEIGHT_TONS", "DISTANCE_KM", "REPORTED_CO2_TONS"
+]
 
 # Page Configuration
 st.set_page_config(
@@ -15,72 +49,242 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# Soft Pastel Enterprise Dark Theme CSS
+# Human-crafted, premium dashboard styling
 st.markdown("""
 <style>
-    /* Main Dark Slate Background */
+    :root {
+        --bg: #f5f2eb;
+        --panel: rgba(255,255,255,0.86);
+        --panel-strong: #fffdf9;
+        --ink: #1d232b;
+        --muted: #68727d;
+        --line: #e8e0d4;
+        --olive: #2d6a4f;
+        --olive-soft: #dfeee6;
+        --gold: #c98d4d;
+        --gold-soft: #f8ecdc;
+        --red: #d9644a;
+        --red-soft: #fde9e4;
+        --shadow: 0 14px 34px rgba(24, 28, 30, 0.08);
+    }
+
     .stApp {
-        background-color: #0F172A;
-        color: #F8FAFC;
-        font-family: 'Inter', system-ui, -apple-system, sans-serif;
+        background: linear-gradient(180deg, #f6f2eb 0%, #f1f3ee 100%);
+        color: var(--ink);
+        font-family: 'Inter', 'Segoe UI', sans-serif;
     }
+
     section[data-testid="stSidebar"] {
-        background-color: #0B132B !important;
-        border-right: 1px solid #1E293B;
+        background: linear-gradient(180deg, #1b1f24 0%, #171d22 100%) !important;
+        border-right: 1px solid rgba(255,255,255,0.06);
+        box-shadow: inset -1px 0 0 rgba(255,255,255,0.03);
     }
-    
-    /* Soft Pastel Cards */
-    .css-card {
-        background: #1E293B;
-        border: 1px solid #334155;
-        border-radius: 12px;
-        padding: 20px;
-        margin-bottom: 16px;
+
+    [data-testid="stSidebar"] .css-1d391kg {
+        padding-top: 1.25rem;
     }
-    .css-card-highlight {
-        background: #1E293B;
-        border: 1px solid #34D399;
-        border-radius: 12px;
-        padding: 20px;
-        margin-bottom: 16px;
+
+    div.block-container {
+        padding-top: 1.5rem;
+        padding-bottom: 3rem;
+        max-width: 1400px;
     }
-    .kpi-title {
-        color: #94A3B8;
-        font-size: 0.82rem;
-        font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
+
+    .brand-box {
+        background: rgba(255,255,255,0.05);
+        border: 1px solid rgba(255,255,255,0.08);
+        border-radius: 18px;
+        padding: 14px 16px;
+        margin-bottom: 14px;
     }
-    .kpi-value {
-        color: #F8FAFC;
-        font-size: 1.8rem;
+
+    .brand-name {
+        color: #f6f2eb;
+        font-size: 1.5rem;
         font-weight: 800;
-        margin-top: 4px;
-        margin-bottom: 4px;
+        letter-spacing: -0.04em;
+        display: flex;
+        align-items: center;
+        gap: 10px;
     }
-    
-    /* Pastel Status Text Colors */
-    .kpi-pastel-green { color: #34D399; font-size: 0.8rem; font-weight: 600; }
-    .kpi-pastel-red { color: #F87171; font-size: 0.8rem; font-weight: 600; }
 
-    /* Pastel Risk Badges */
-    .badge-high {
-        background-color: rgba(248, 113, 113, 0.18); color: #F87171;
-        padding: 4px 12px; border-radius: 20px; font-size: 0.78rem; font-weight: 700; border: 1px solid #F87171;
+    .brand-name .logo {
+        width: 32px;
+        height: 32px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 10px;
+        background: linear-gradient(135deg, #a9d9bc, #2d6a4f);
+        box-shadow: 0 8px 18px rgba(45,106,79,0.35);
     }
-    .badge-medium {
-        background-color: rgba(251, 191, 36, 0.18); color: #FBBF24;
-        padding: 4px 12px; border-radius: 20px; font-size: 0.78rem; font-weight: 700; border: 1px solid #FBBF24;
+
+    .sidebar-label {
+        color: rgba(255,255,255,0.66);
+        font-size: 0.72rem;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        margin-top: 8px;
+        margin-bottom: 10px;
     }
+
+    .glass-card,
+    .css-card,
+    .css-card-highlight {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 24px;
+        padding: 1.25rem 1.35rem;
+        margin-bottom: 1rem;
+        box-shadow: var(--shadow);
+        backdrop-filter: blur(6px);
+    }
+
+    .css-card-highlight {
+        background: linear-gradient(145deg, #ffffff 0%, #f5f9f5 100%);
+        border-color: rgba(45,106,79,0.25);
+    }
+
+    .chart-card {
+        background: rgba(255,255,255,0.78);
+        border: 1px solid #e9e1d7;
+        border-radius: 22px;
+        padding: 1rem 1.1rem 0.8rem 1.1rem;
+        box-shadow: 0 12px 26px rgba(26, 30, 34, 0.05);
+        margin-bottom: 1rem;
+    }
+
+    .kpi-title {
+        color: var(--muted);
+        font-size: 0.72rem;
+        font-weight: 700;
+        letter-spacing: 0.11em;
+        text-transform: uppercase;
+        margin-bottom: 8px;
+    }
+
+    .kpi-value {
+        color: var(--ink);
+        font-size: 2rem;
+        font-weight: 800;
+        letter-spacing: -0.04em;
+        margin: 0 0 6px 0;
+        line-height: 1.1;
+    }
+
+    .kpi-pastel-green,
+    .kpi-pastel-red {
+        font-size: 0.76rem;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        display: inline-block;
+        padding: 5px 10px;
+        border-radius: 999px;
+    }
+
+    .kpi-pastel-green {
+        color: var(--olive);
+        background: var(--olive-soft);
+    }
+
+    .kpi-pastel-red {
+        color: var(--red);
+        background: var(--red-soft);
+    }
+
+    .badge-high,
+    .badge-medium,
     .badge-low {
-        background-color: rgba(52, 211, 153, 0.18); color: #34D399;
-        padding: 4px 12px; border-radius: 20px; font-size: 0.78rem; font-weight: 700; border: 1px solid #34D399;
+        display: inline-flex;
+        align-items: center;
+        padding: 6px 12px;
+        border-radius: 999px;
+        font-size: 0.72rem;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
     }
 
-    .stButton>button {
-        background: linear-gradient(90deg, #34D399 0%, #059669 100%);
-        color: #0F172A; font-weight: 700; border: none; border-radius: 8px; padding: 10px 18px; width: 100%;
+    .badge-high {
+        color: var(--red);
+        background: var(--red-soft);
     }
+
+    .badge-medium {
+        color: #9c6d2a;
+        background: var(--gold-soft);
+    }
+
+    .badge-low {
+        color: var(--olive);
+        background: var(--olive-soft);
+    }
+
+    .stButton > button {
+        background: linear-gradient(135deg, #2d6a4f 0%, #5ca377 100%);
+        color: white;
+        font-weight: 700;
+        border: none;
+        border-radius: 12px;
+        padding: 0.7rem 1.1rem;
+        box-shadow: 0 10px 24px rgba(45,106,79,0.24);
+        transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .stButton > button:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 14px 28px rgba(45,106,79,0.24);
+    }
+
+    /* Light label colour only inside the dark sidebar; main-page labels stay dark */
+    section[data-testid="stSidebar"] .stSelectbox label,
+    section[data-testid="stSidebar"] .stRadio label,
+    section[data-testid="stSidebar"] .stMultiselect label,
+    section[data-testid="stSidebar"] .stFileUploader label {
+        color: rgba(255,255,255,0.78) !important;
+        font-weight: 600;
+    }
+
+    .stSelectbox > div,
+    .stMultiselect > div,
+    .stFileUploader > div {
+        border-radius: 12px;
+    }
+
+    .stDataFrame {
+        border-radius: 18px;
+        overflow: hidden;
+        border: 1px solid var(--line);
+        box-shadow: var(--shadow);
+    }
+
+    .stMetric {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        padding: 0.75rem 1rem;
+        box-shadow: var(--shadow);
+    }
+
+    .stTabs [role="tablist"] {
+        gap: 0.5rem;
+    }
+
+    .stTabs [role="tab"] {
+        height: 42px;
+        background: rgba(255,255,255,0.6);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 0 1rem;
+        color: var(--ink);
+    }
+
+    .stTabs [role="tab"][aria-selected="true"] {
+        background: linear-gradient(135deg, #1f2c27, #2f4c45);
+        color: #f2f2f2;
+        border-color: transparent;
+    }
+
     .stDeployButton {display:none !important;}
     #MainMenu {visibility: hidden;}
     footer {visibility: hidden;}
@@ -88,7 +292,71 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
+
+# =============================================================
+# SHARED CALCULATION HELPERS (used by every data path)
+# =============================================================
+def discrepancy_pct(expected, reported):
+    """Percent by which reported CO2 is below expected (positive = under-reporting)."""
+    return ((expected - reported) / expected.replace(0, np.nan) * 100).fillna(0)
+
+
+def compute_risk_score(disc_pct, is_anomaly):
+    """0-100 score: discrepancy-driven, +25 if the Isolation Forest flagged the supplier."""
+    return min(100, max(12, int(disc_pct * 1.8 + (25 if is_anomaly else 0))))
+
+
+def classify_risk(score, disc_pct, is_anomaly):
+    if is_anomaly or score >= HIGH_SCORE or disc_pct >= HIGH_DISC_PCT:
+        return "HIGH RISK"
+    if score >= MED_SCORE or disc_pct >= MED_DISC_PCT:
+        return "MEDIUM RISK"
+    return "LOW RISK"
+
+
+def apply_risk(df):
+    """Adds RISK_SCORE and RISK_LEVEL using the single shared rule set.
+    Expects CO2_DISCREPANCY_PCT and ANOMALY_SCORE (-1 = flagged) columns."""
+    flagged = df["ANOMALY_SCORE"] == -1
+    df["RISK_SCORE"] = [
+        compute_risk_score(d, a) for d, a in zip(df["CO2_DISCREPANCY_PCT"], flagged)
+    ]
+    df["RISK_LEVEL"] = [
+        classify_risk(s, d, a)
+        for s, d, a in zip(df["RISK_SCORE"], df["CO2_DISCREPANCY_PCT"], flagged)
+    ]
+    return df
+
+
+def run_isolation_forest(df, n_estimators=N_ESTIMATORS):
+    features = df[FEATURE_COLS].fillna(0)
+    model = IsolationForest(
+        n_estimators=n_estimators, contamination=CONTAMINATION, random_state=42
+    )
+    df["ANOMALY_SCORE"] = model.fit_predict(features)
+    return df
+
+
+def badge_class(level):
+    return {"HIGH RISK": "badge-high", "MEDIUM RISK": "badge-medium"}.get(level, "badge-low")
+
+
+def flag_reasons(vendor):
+    """Plain-language list of which rules actually triggered for this supplier."""
+    reasons = []
+    if vendor["CO2_DISCREPANCY_PCT"] >= HIGH_DISC_PCT:
+        reasons.append(f"discrepancy ≥ {HIGH_DISC_PCT:.0f}% threshold")
+    elif vendor["CO2_DISCREPANCY_PCT"] >= MED_DISC_PCT:
+        reasons.append(f"discrepancy ≥ {MED_DISC_PCT:.0f}% threshold")
+    if vendor["ANOMALY_SCORE"] == -1:
+        reasons.append("flagged by the Isolation Forest model")
+    if not reasons:
+        reasons.append("risk score threshold")
+    return ", ".join(reasons)
+
+
 # REAL-TIME LIVE DATA STREAM (Open-Meteo API)
+# NOTE: only the NO2 reading is real; weights, distances and shipment counts are random demo values.
 @st.cache_data(ttl=5)
 def fetch_realtime_maritime_ports():
     ports = [
@@ -101,7 +369,7 @@ def fetch_realtime_maritime_ports():
         {"name": "Port of Busan", "country": "South Korea", "lat": 35.17, "lon": 129.07},
         {"name": "Port of Santos", "country": "Brazil", "lat": -23.96, "lon": -46.33}
     ]
-    
+
     port_records = []
     for p in ports:
         try:
@@ -110,14 +378,14 @@ def fetch_realtime_maritime_ports():
             if res.status_code == 200:
                 data = res.json().get("current", {})
                 no2_val = data.get("nitrogen_dioxide", 20)
-                
+
                 est_weight = round(float(np.random.uniform(500, 3000)), 2)
                 dist_km = round(float(np.random.uniform(1200, 8500)), 2)
-                
-                expected_co2 = round(est_weight * dist_km * 0.00012, 2)
+
+                expected_co2 = round(est_weight * dist_km * EMISSION_FACTORS["SEA"], 2)
                 discrepancy_factor = 0.25 if no2_val > 25 else float(np.random.choice([0.2, 0.95, 0.98]))
                 reported_co2 = round(expected_co2 * discrepancy_factor, 2)
-                
+
                 port_records.append({
                     "SUPPLIER_ID": f"PORT-{p['name'].split()[-1].upper()}",
                     "SUPPLIER_NAME": f"Maritime Hub {p['name']}",
@@ -131,26 +399,17 @@ def fetch_realtime_maritime_ports():
                 })
         except Exception:
             pass
-            
+
     if port_records:
         df_live = pd.DataFrame(port_records)
-        df_live["CO2_DISCREPANCY_PCT"] = (
-            (df_live["TOTAL_EXPECTED_CO2"] - df_live["TOTAL_REPORTED_CO2"]) / df_live["TOTAL_EXPECTED_CO2"].replace(0, 1)
-        ) * 100
-        
-        features = df_live[['TOTAL_SHIPMENTS', 'TOTAL_WEIGHT_TONS', 'TOTAL_DISTANCE_KM', 'TOTAL_EXPECTED_CO2', 'TOTAL_REPORTED_CO2', 'CO2_DISCREPANCY_PCT']].fillna(0)
-        model = IsolationForest(n_estimators=50, contamination=0.10, random_state=42)
-        df_live["ANOMALY_SCORE"] = model.fit_predict(features)
-        
-        df_live["RISK_SCORE"] = df_live.apply(
-            lambda r: min(100, max(12, int(r["CO2_DISCREPANCY_PCT"] * 1.8 + (25 if r["ANOMALY_SCORE"] == -1 else 0)))), axis=1
+        df_live["CO2_DISCREPANCY_PCT"] = discrepancy_pct(
+            df_live["TOTAL_EXPECTED_CO2"], df_live["TOTAL_REPORTED_CO2"]
         )
-        df_live["RISK_LEVEL"] = df_live.apply(
-            lambda r: "HIGH RISK" if (r["ANOMALY_SCORE"] == -1 or r["RISK_SCORE"] >= 70 or r["CO2_DISCREPANCY_PCT"] >= 40.0)
-            else ("MEDIUM RISK" if (r["RISK_SCORE"] >= 40 or r["CO2_DISCREPANCY_PCT"] >= 20.0) else "LOW RISK"), axis=1
-        )
+        df_live = run_isolation_forest(df_live, n_estimators=50)
+        df_live = apply_risk(df_live)
         return df_live
     return None
+
 
 # ISOLATED USER CSV/EXCEL FILE PARSER
 def process_uploaded_file(uploaded_file):
@@ -159,30 +418,47 @@ def process_uploaded_file(uploaded_file):
         df_raw = pd.read_excel(uploaded_file)
     else:
         df_raw = pd.read_csv(uploaded_file)
-        
+
     df_raw.columns = [str(c).upper().strip() for c in df_raw.columns]
-    mode_factors = {"AIR": 0.0005, "TRUCK": 0.000105, "RAIL": 0.0003, "SEA": 0.00012}
-    
-    if "TRANSPORT_MODE" in df_raw.columns and "WEIGHT_TONS" in df_raw.columns and "DISTANCE_KM" in df_raw.columns:
-        df_raw["EXPECTED_CO2_TONS"] = df_raw.apply(
-            lambda r: round(r["WEIGHT_TONS"] * r["DISTANCE_KM"] * mode_factors.get(str(r["TRANSPORT_MODE"]).upper(), 0.00005), 2), axis=1
+
+    # 1. Required columns: stop instead of inventing data
+    missing = [c for c in REQUIRED_UPLOAD_COLUMNS if c not in df_raw.columns]
+    if missing:
+        raise ValueError(
+            f"Missing required column(s): {', '.join(missing)}. "
+            f"Required: {', '.join(REQUIRED_UPLOAD_COLUMNS)}."
         )
-    elif "WEIGHT_TONS" in df_raw.columns and "DISTANCE_KM" in df_raw.columns:
-        df_raw["EXPECTED_CO2_TONS"] = df_raw.apply(
-            lambda r: round(r["WEIGHT_TONS"] * r["DISTANCE_KM"] * 0.000105, 2), axis=1
+
+    # 2. Numeric columns must be valid numbers
+    for col in ["WEIGHT_TONS", "DISTANCE_KM", "REPORTED_CO2_TONS"]:
+        df_raw[col] = pd.to_numeric(df_raw[col], errors="coerce")
+    bad_rows = df_raw[["WEIGHT_TONS", "DISTANCE_KM", "REPORTED_CO2_TONS"]].isna().any(axis=1).sum()
+    if bad_rows:
+        raise ValueError(
+            f"{bad_rows} row(s) have missing or non-numeric WEIGHT_TONS, DISTANCE_KM or REPORTED_CO2_TONS."
         )
-    else:
-        df_raw["EXPECTED_CO2_TONS"] = df_raw.get("REPORTED_CO2_TONS", 100) * 1.25
-        
-    if "REPORTED_CO2_TONS" not in df_raw.columns:
-        df_raw["REPORTED_CO2_TONS"] = df_raw["EXPECTED_CO2_TONS"] * 0.85
+
+    # 3. Transport mode must be known: no silent fallback factor
+    df_raw["TRANSPORT_MODE"] = df_raw["TRANSPORT_MODE"].astype(str).str.upper().str.strip()
+    unknown_modes = sorted(set(df_raw["TRANSPORT_MODE"]) - set(EMISSION_FACTORS))
+    if unknown_modes:
+        raise ValueError(
+            f"Unknown TRANSPORT_MODE value(s): {', '.join(unknown_modes)}. "
+            f"Supported: {', '.join(EMISSION_FACTORS)}."
+        )
+
+    # 4. Expected CO2 = weight x distance x emission factor (per shipment, no rounding)
+    df_raw["EXPECTED_CO2_TONS"] = (
+        df_raw["WEIGHT_TONS"] * df_raw["DISTANCE_KM"] * df_raw["TRANSPORT_MODE"].map(EMISSION_FACTORS)
+    )
+
+    # Descriptive metadata only: safe to default (does not affect the calculation)
     if "SUPPLIER_NAME" not in df_raw.columns:
-        df_raw["SUPPLIER_NAME"] = df_raw.get("SUPPLIER_ID", "Uploaded_Vendor")
-    if "COUNTRY" not in df_raw.columns: df_raw["COUNTRY"] = "Global"
-    if "INDUSTRY" not in df_raw.columns: df_raw["INDUSTRY"] = "Manufacturing"
-    if "WEIGHT_TONS" not in df_raw.columns: df_raw["WEIGHT_TONS"] = 50.0
-    if "DISTANCE_KM" not in df_raw.columns: df_raw["DISTANCE_KM"] = 1000.0
-    if "SUPPLIER_ID" not in df_raw.columns: df_raw["SUPPLIER_ID"] = [f"SUP-{i+1000}" for i in range(len(df_raw))]
+        df_raw["SUPPLIER_NAME"] = df_raw["SUPPLIER_ID"]
+    if "COUNTRY" not in df_raw.columns:
+        df_raw["COUNTRY"] = "Unknown"
+    if "INDUSTRY" not in df_raw.columns:
+        df_raw["INDUSTRY"] = "Unknown"
 
     agg_df = df_raw.groupby("SUPPLIER_ID").agg(
         SUPPLIER_NAME=("SUPPLIER_NAME", "first"),
@@ -194,46 +470,37 @@ def process_uploaded_file(uploaded_file):
         TOTAL_REPORTED_CO2=("REPORTED_CO2_TONS", "sum"),
         TOTAL_EXPECTED_CO2=("EXPECTED_CO2_TONS", "sum")
     ).reset_index()
-    
-    agg_df["CO2_DISCREPANCY_PCT"] = (
-        (agg_df["TOTAL_EXPECTED_CO2"] - agg_df["TOTAL_REPORTED_CO2"]) / agg_df["TOTAL_EXPECTED_CO2"].replace(0, 1)
-    ) * 100
-    
-    features = agg_df[[
-        'TOTAL_SHIPMENTS', 'TOTAL_WEIGHT_TONS', 'TOTAL_DISTANCE_KM', 
-        'TOTAL_EXPECTED_CO2', 'TOTAL_REPORTED_CO2', 'CO2_DISCREPANCY_PCT'
-    ]].fillna(0)
-    
-    model = IsolationForest(n_estimators=200, contamination=0.10, random_state=42)
-    agg_df["ANOMALY_SCORE"] = model.fit_predict(features)
-    
-    agg_df["RISK_SCORE"] = agg_df.apply(
-        lambda r: min(100, max(12, int(r["CO2_DISCREPANCY_PCT"] * 1.8 + (25 if r["ANOMALY_SCORE"] == -1 else 0)))),
-        axis=1
+
+    agg_df["CO2_DISCREPANCY_PCT"] = discrepancy_pct(
+        agg_df["TOTAL_EXPECTED_CO2"], agg_df["TOTAL_REPORTED_CO2"]
     )
-    
-    agg_df["RISK_LEVEL"] = agg_df.apply(
-        lambda r: "HIGH RISK" if (r["ANOMALY_SCORE"] == -1 or r["RISK_SCORE"] >= 70 or r["CO2_DISCREPANCY_PCT"] >= 40.0)
-        else ("MEDIUM RISK" if (r["RISK_SCORE"] >= 40 or r["CO2_DISCREPANCY_PCT"] >= 20.0) else "LOW RISK"),
-        axis=1
-    )
+    agg_df = run_isolation_forest(agg_df)
+    agg_df = apply_risk(agg_df)
     return agg_df
 
+
 # DEFAULT SNOWFLAKE / DUCKDB BASELINE LOADER
+BASELINE_SQL = """
+    SELECT
+        a.SUPPLIER_ID, a.SUPPLIER_NAME, a.COUNTRY, a.INDUSTRY,
+        a.TOTAL_SHIPMENTS, a.TOTAL_WEIGHT_TONS, a.TOTAL_DISTANCE_KM,
+        a.TOTAL_REPORTED_CO2, a.TOTAL_EXPECTED_CO2,
+        r.CO2_DISCREPANCY_PCT, r.RISK_LEVEL AS ML_FLAG
+    FROM SUPPLIER_ANALYTICS a
+    JOIN SUPPLIER_RISK_SCORES r ON a.SUPPLIER_ID = r.SUPPLIER_ID
+"""
+
+
+def baseline_backend_name():
+    return "DuckDB (local)" if os.path.exists("ecochain.db") else "Snowflake"
+
+
 @st.cache_data
 def load_default_data():
     use_duckdb = os.path.exists("ecochain.db")
     if use_duckdb:
-        conn = duckdb.connect("ecochain.db")
-        df = conn.execute("""
-            SELECT 
-                a.SUPPLIER_ID, a.SUPPLIER_NAME, a.COUNTRY, a.INDUSTRY, 
-                a.TOTAL_SHIPMENTS, a.TOTAL_WEIGHT_TONS, a.TOTAL_DISTANCE_KM, 
-                a.TOTAL_REPORTED_CO2, a.TOTAL_EXPECTED_CO2, 
-                r.CO2_DISCREPANCY_PCT
-            FROM SUPPLIER_ANALYTICS a
-            JOIN SUPPLIER_RISK_SCORES r ON a.SUPPLIER_ID = r.SUPPLIER_ID
-        """).fetchdf()
+        conn = duckdb.connect("ecochain.db", read_only=True)
+        df = conn.execute(BASELINE_SQL).fetchdf()
         conn.close()
     else:
         account = os.getenv("SNOWFLAKE_ACCOUNT", "")
@@ -244,35 +511,68 @@ def load_default_data():
             database="ECOCHAIN_DB", schema="SCOPE3", warehouse="COMPUTE_WH"
         )
         cursor = conn.cursor()
-        df = cursor.execute("""
-            SELECT 
-                a.SUPPLIER_ID, a.SUPPLIER_NAME, a.COUNTRY, a.INDUSTRY, 
-                a.TOTAL_SHIPMENTS, a.TOTAL_WEIGHT_TONS, a.TOTAL_DISTANCE_KM, 
-                a.TOTAL_REPORTED_CO2, a.TOTAL_EXPECTED_CO2, 
-                r.CO2_DISCREPANCY_PCT
-            FROM SUPPLIER_ANALYTICS a
-            JOIN SUPPLIER_RISK_SCORES r ON a.SUPPLIER_ID = r.SUPPLIER_ID
-        """).fetch_pandas_all()
+        df = cursor.execute(BASELINE_SQL).fetch_pandas_all()
         conn.close()
-        
-    df["RISK_SCORE"] = df["CO2_DISCREPANCY_PCT"].apply(lambda x: min(100, max(12, int(x * 0.95 + 10))))
-    df["RISK_LEVEL"] = df["RISK_SCORE"].apply(
-        lambda s: "HIGH RISK" if s >= 70 else ("MEDIUM RISK" if s >= 40 else "LOW RISK")
-    )
+
+    # Reuse the model's flag from SUPPLIER_RISK_SCORES, then apply the same shared risk rules
+    df["ANOMALY_SCORE"] = np.where(df["ML_FLAG"] == "HIGH_RISK_SUSPICIOUS", -1, 1)
+    df = apply_risk(df)
     return df
+
+
+# REAL BACKEND STATUS (replaces the old hardcoded "Connected" table)
+@st.cache_data(ttl=60)
+def check_backends():
+    status = {
+        "duckdb_file": os.path.exists("ecochain.db"),
+        "duckdb_tables": False,
+        "snowflake_configured": all(
+            os.getenv(k) for k in ("SNOWFLAKE_ACCOUNT", "SNOWFLAKE_USER", "SNOWFLAKE_PASSWORD")
+        ),
+        "snowflake_connected": False,
+        "snowflake_error": "",
+    }
+    if status["duckdb_file"]:
+        try:
+            conn = duckdb.connect("ecochain.db", read_only=True)
+            tables = {t[0].upper() for t in conn.execute("SHOW TABLES").fetchall()}
+            conn.close()
+            status["duckdb_tables"] = {"SUPPLIER_ANALYTICS", "SUPPLIER_RISK_SCORES"}.issubset(tables)
+        except Exception:
+            pass
+    if status["snowflake_configured"]:
+        try:
+            conn = snowflake.connector.connect(
+                user=os.getenv("SNOWFLAKE_USER"),
+                password=os.getenv("SNOWFLAKE_PASSWORD"),
+                account=os.getenv("SNOWFLAKE_ACCOUNT"),
+                database="ECOCHAIN_DB", schema="SCOPE3", warehouse="COMPUTE_WH",
+                login_timeout=10, network_timeout=10,
+            )
+            conn.cursor().execute("SELECT 1")
+            conn.close()
+            status["snowflake_connected"] = True
+        except Exception as e:
+            status["snowflake_error"] = str(e)[:120]
+    return status
+
 
 # SIDEBAR NAVIGATION & PIPELINE SWITCHER
 with st.sidebar:
-    st.markdown("## 🌿 **EcoChain Lens**")
+    st.markdown("""
+    <div class="brand-box">
+        <div class="brand-name"><span class="logo">🌿</span> EcoChain Lens</div>
+    </div>
+    """, unsafe_allow_html=True)
     st.caption("Scope 3 Carbon Audit System")
     st.divider()
 
-    st.markdown("### 📡 **DATA SOURCE**")
+    st.markdown('<div class="sidebar-label">Data Source</div>', unsafe_allow_html=True)
     data_mode = st.selectbox(
         "Active Pipeline:",
         [
             "📤 Upload Custom File (CSV / Excel)",
-            "🚢 Live Global Maritime Ports Stream (Real-Time)",
+            "🚢 Live Global Maritime Ports Stream (Demo)",
             "❄️ Snowflake / Big Data DWH (200,000 Records)"
         ]
     )
@@ -287,14 +587,14 @@ with st.sidebar:
         uploaded_file = st.file_uploader("Upload Supplier File", type=["csv", "xlsx", "xls"])
 
     st.divider()
-    st.markdown("### 🧭 **CONSOLE NAVIGATION**")
+    st.markdown('<div class="sidebar-label">Console Navigation</div>', unsafe_allow_html=True)
     nav_page = st.radio(
         "Navigation",
         [
-            "📊 Executive Dashboard", 
-            "🔍 Anomaly Detection Engine", 
-            "📋 Supply Chain Analytics", 
-            "📜 Audit Dossier Reports", 
+            "📊 Executive Dashboard",
+            "🔍 Anomaly Detection Engine",
+            "📋 Supply Chain Analytics",
+            "📜 Audit Dossier Reports",
             "⚙️ System Architecture"
         ],
         label_visibility="collapsed"
@@ -322,44 +622,54 @@ elif "Live Global Maritime" in data_mode:
     df_live = fetch_realtime_maritime_ports()
     if df_live is not None and not df_live.empty:
         df = df_live
-        data_source_label = "Live Open-Meteo Maritime Shipping Stream"
+        data_source_label = "Open-Meteo Port Stream (demo: weights/distances are simulated)"
     else:
-        df = load_default_data()
-        data_source_label = "Snowflake DWH Dataset"
+        try:
+            df = load_default_data()
+            data_source_label = f"{baseline_backend_name()} Dataset (live stream unavailable)"
+        except Exception:
+            df = pd.DataFrame()
+            data_source_label = "Live stream unavailable and no baseline dataset found"
 
 else:
     try:
         df = load_default_data()
-        data_source_label = "Snowflake Data Warehouse • 200,000 Records • 5% Injected Fraud"
+        data_source_label = f"{baseline_backend_name()} • Synthetic Dataset • 5% Injected Fraud"
     except Exception:
         df = pd.DataFrame()
-        data_source_label = "Snowflake DWH Offline"
+        data_source_label = "Data Warehouse Offline"
 
 # TOP BRAND HEADER
 st.markdown("""
-<div style="display: flex; justify-content: space-between; align-items: center; padding-bottom: 5px;">
-    <div style="font-size: 1.8rem; font-weight: 800; color: #F8FAFC; display: flex; align-items: center; gap: 12px;">
-        <span style="color: #34D399;">🌿</span> EcoChain Lens
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 12px; padding: 18px 18px 10px 18px; border: 1px solid #e8e0d4; border-radius: 22px; background: linear-gradient(135deg, rgba(255,255,255,0.9), rgba(245,247,242,0.7)); box-shadow: 0 12px 30px rgba(31, 33, 36, 0.05);">
+    <div>
+        <div style="font-size: 0.73rem; letter-spacing: 0.12em; text-transform: uppercase; color: #7a7f86; font-weight: 700; margin-bottom: 6px;">Climate visibility platform</div>
+        <div style="font-size: 2.1rem; font-weight: 800; letter-spacing: -0.06em; color: #1f242a; display: flex; align-items: center; gap: 10px;">
+            <span style="display:inline-flex; align-items:center; justify-content:center; width:36px; height:36px; border-radius:12px; background: linear-gradient(135deg, #daeeda, #92c7a3); box-shadow: inset 0 1px 0 rgba(255,255,255,0.8);">🌿</span>
+            EcoChain Lens
+        </div>
+    </div>
+    <div style="padding: 10px 14px; border-radius: 999px; background: #edf7f0; border: 1px solid rgba(45,106,79,0.12); color: #2d6a4f; font-weight: 700; font-size: 0.78rem; letter-spacing: 0.03em;">
+        Active Pipeline: {data_source_label}
     </div>
 </div>
-""", unsafe_allow_html=True)
-
-st.caption(f"Active Pipeline Mode: **{data_source_label}**")
+""".format(data_source_label=data_source_label), unsafe_allow_html=True)
 
 st.markdown("<br>", unsafe_allow_html=True)
 
 # DISPLAY LANDING INGESTION VIEW IF IN UPLOAD MODE BEFORE FILE SELECTION
 if show_landing:
-    st.markdown("""
+    st.markdown(f"""
     <div style="background: #1E293B; border: 1px dashed #34D399; border-radius: 14px; padding: 40px; text-align: center; margin: 20px 0;">
         <h2 style="color: #34D399; margin-bottom: 10px;">📁 Scope 3 Data Ingestion Console</h2>
         <p style="color: #94A3B8; font-size: 1.05rem; max-width: 700px; margin: 0 auto 25px auto;">
-            Please upload a <b>CSV or Excel (.xlsx) file</b> from the sidebar uploader to execute automated 
-            <b>DEFRA emission calculations</b> and <b>Isolation Forest anomaly detection</b>.
+            Please upload a <b>CSV or Excel (.xlsx) file</b> from the sidebar uploader to run
+            <b>emission-factor calculations</b> and <b>Isolation Forest anomaly detection</b>.
         </p>
-        <div style="display: flex; justify-content: center; gap: 20px; color: #CBD5E1; font-size: 0.9rem;">
+        <div style="display: flex; justify-content: center; gap: 20px; color: #CBD5E1; font-size: 0.9rem; flex-wrap: wrap;">
             <div>⚡ <b>Supported Formats:</b> CSV (.csv), Excel (.xlsx, .xls)</div>
-            <div>⚡ <b>Required Fields:</b> SUPPLIER_ID, WEIGHT_TONS, DISTANCE_KM</div>
+            <div>⚡ <b>Required Fields:</b> {", ".join(REQUIRED_UPLOAD_COLUMNS)}</div>
+            <div>⚡ <b>Transport modes:</b> {", ".join(EMISSION_FACTORS)}</div>
         </div>
     </div>
     """, unsafe_allow_html=True)
@@ -375,7 +685,7 @@ if df.empty:
 # PAGE 1: EXECUTIVE DASHBOARD
 # -------------------------------------------------------------
 if nav_page == "📊 Executive Dashboard":
-    
+
     col1, col2, col3, col4 = st.columns(4)
 
     total_shipments_val = int(df['TOTAL_SHIPMENTS'].sum())
@@ -397,7 +707,7 @@ if nav_page == "📊 Executive Dashboard":
         <div class="css-card">
             <div class="kpi-title">Total Scope 3 CO₂</div>
             <div class="kpi-value">{total_co2_val:,.0f} t</div>
-            <div class="kpi-pastel-green">↘ DEFRA Calculated In-Warehouse</div>
+            <div class="kpi-pastel-green">↘ Expected (weight × distance × factor)</div>
         </div>
         """, unsafe_allow_html=True)
 
@@ -405,17 +715,17 @@ if nav_page == "📊 Executive Dashboard":
         st.markdown(f"""
         <div class="css-card">
             <div class="kpi-title">High-Risk Suppliers</div>
-            <div class="kpi-value" style="color:#F87171;">{high_risk_cnt:,}</div>
-            <div class="kpi-pastel-red">▲ Isolation Forest + 40% Rule</div>
+            <div class="kpi-value" style="color:#d9644a;">{high_risk_cnt:,}</div>
+            <div class="kpi-pastel-red">▲ Isolation Forest + {HIGH_DISC_PCT:.0f}% Rule</div>
         </div>
         """, unsafe_allow_html=True)
 
     with col4:
         st.markdown(f"""
         <div class="css-card">
-            <div class="kpi-title">Compliant Suppliers</div>
-            <div class="kpi-value" style="color:#34D399;">{verified_cnt:,}</div>
-            <div class="kpi-pastel-green">✓ Verified Baseline ({round(verified_cnt/len(df)*100,1)}%)</div>
+            <div class="kpi-title">Not High-Risk</div>
+            <div class="kpi-value" style="color:#2d6a4f;">{verified_cnt:,}</div>
+            <div class="kpi-pastel-green">✓ Below high-risk thresholds ({round(verified_cnt/len(df)*100,1)}%)</div>
         </div>
         """, unsafe_allow_html=True)
 
@@ -424,24 +734,61 @@ if nav_page == "📊 Executive Dashboard":
     c1, c2 = st.columns(2)
 
     with c1:
-        st.subheader("CO₂ Emissions by Industry Sector (Tons)")
-        st.caption("Total expected baseline emissions by supplier industry sector.")
-        ind_data = df.groupby("INDUSTRY")[["TOTAL_REPORTED_CO2", "TOTAL_EXPECTED_CO2"]].sum()
-        st.bar_chart(ind_data, color=["#60A5FA", "#34D399"]) # Soft Pastel Blue & Mint Green
+        st.markdown("""
+        <div class="chart-card">
+            <div style="margin-bottom: 6px;"><h3 style="margin:0; color:#1d232b;">CO₂ Emissions by Industry Sector</h3></div>
+            <div style="color:#68727d; font-size: 0.82rem; margin-bottom: 10px;">Reported vs expected emissions by supplier industry sector.</div>
+        </div>
+        """, unsafe_allow_html=True)
+        ind_data = df.groupby("INDUSTRY")[["TOTAL_REPORTED_CO2", "TOTAL_EXPECTED_CO2"]].sum().reset_index()
+        ind_data = ind_data.sort_values("TOTAL_EXPECTED_CO2", ascending=False)
+        ind_long = ind_data.melt(
+            id_vars=["INDUSTRY"],
+            value_vars=["TOTAL_REPORTED_CO2", "TOTAL_EXPECTED_CO2"],
+            var_name="Metric",
+            value_name="CO2_Tons"
+        )
+        ind_long["Metric"] = ind_long["Metric"].str.replace("TOTAL_", "").str.replace("_CO2", " CO₂", regex=False)
+
+        sector_chart = alt.Chart(ind_long).mark_bar().encode(
+            x=alt.X("CO2_Tons:Q", title="CO₂ Tons", axis=alt.Axis(format='~s')),
+            y=alt.Y("INDUSTRY:N", sort='-x', title=None),
+            color=alt.Color("Metric:N", title="Metric",
+                            scale=alt.Scale(domain=["REPORTED CO₂", "EXPECTED CO₂"], range=["#8cb5ff", "#2d6a4f"])),
+            tooltip=["INDUSTRY:N", "Metric:N", alt.Tooltip("CO2_Tons:Q", format=',.0f')]
+        ).properties(height=320, width=520).interactive()
+        st.altair_chart(sector_chart, use_container_width=True)
 
     with c2:
-        st.subheader("Flagged Supplier Risk by Country")
-        st.caption("Number of high-risk suppliers grouped by origin country.")
-        country_data = df[df['RISK_LEVEL'] == 'HIGH RISK'].groupby("COUNTRY").size()
-        if country_data.empty:
-            country_data = df.groupby("COUNTRY").size()
-        st.bar_chart(country_data, color="#F87171") # Soft Pastel Coral Red
+        high_by_country = df[df['RISK_LEVEL'] == 'HIGH RISK'].groupby("COUNTRY").size().reset_index(name='High_Risk_Count')
+        chart_title = "Flagged Supplier Risk by Country"
+        chart_sub = "Number of high-risk suppliers grouped by origin country."
+        if high_by_country.empty:
+            country_data = df.groupby("COUNTRY").size().reset_index(name='High_Risk_Count')
+            chart_title = "Suppliers by Country"
+            chart_sub = "No high-risk suppliers found, showing all suppliers per country instead."
+        else:
+            country_data = high_by_country
+        st.markdown(f"""
+        <div class="chart-card">
+            <div style="margin-bottom: 6px;"><h3 style="margin:0; color:#1d232b;">{chart_title}</h3></div>
+            <div style="color:#68727d; font-size: 0.82rem; margin-bottom: 10px;">{chart_sub}</div>
+        </div>
+        """, unsafe_allow_html=True)
+        country_data = country_data.sort_values('High_Risk_Count', ascending=False)
+
+        country_chart = alt.Chart(country_data).mark_bar(color="#d9644a").encode(
+            x=alt.X("High_Risk_Count:Q", title="Suppliers", axis=alt.Axis(format='~s')),
+            y=alt.Y("COUNTRY:N", sort='-x', title=None),
+            tooltip=["COUNTRY:N", "High_Risk_Count:Q"]
+        ).properties(height=320, width=430).interactive()
+        st.altair_chart(country_chart, use_container_width=True)
 
     st.markdown("<br>", unsafe_allow_html=True)
 
     # EXECUTIVE AUDIT DOSSIER PANEL
     st.subheader("Supplier Audit Dossier")
-    st.caption("Detailed heuristic evaluation and risk summary for flagged vendor transactions.")
+    st.caption("Rule-based evaluation and risk summary for flagged suppliers.")
 
     ai_col1, ai_col2 = st.columns([40, 60])
 
@@ -455,18 +802,18 @@ if nav_page == "📊 Executive Dashboard":
 
     with ai_col2:
         vendor = df[df["SUPPLIER_ID"] == selected_sup].iloc[0]
-        
+
         st.markdown(f"""
         <div class="css-card-highlight">
             <div style="display: flex; justify-content: space-between; align-items: center;">
-                <b style="color: #34D399;">RISK DOSSIER: {vendor['SUPPLIER_ID']}</b>
-                <span class="badge-high">FINAL RISK SCORE: {vendor['RISK_SCORE']} / 100</span>
+                <b style="color: #2d6a4f;">RISK DOSSIER: {vendor['SUPPLIER_ID']}</b>
+                <span class="{badge_class(vendor['RISK_LEVEL'])}">FINAL RISK SCORE: {vendor['RISK_SCORE']} / 100</span>
             </div>
-            <p style="margin-top: 8px; font-size: 0.9rem; color: #CBD5E1;">
-                Country: <b>{vendor['COUNTRY']}</b> | Industry: <b>{vendor['INDUSTRY']}</b> | Status: <b style="color:#F87171;">{vendor['RISK_LEVEL']}</b>
+            <p style="margin-top: 8px; font-size: 0.9rem; color: #1d232b;">
+                Country: <b>{vendor['COUNTRY']}</b> | Industry: <b>{vendor['INDUSTRY']}</b> | Status: <b style="color:#d9644a;">{vendor['RISK_LEVEL']}</b>
             </p>
-            <p style="font-size: 0.88rem; color: #94A3B8;">
-                Expected CO₂: <b>{vendor['TOTAL_EXPECTED_CO2']:,.1f} t</b> | Reported CO₂: <b>{vendor['TOTAL_REPORTED_CO2']:,.1f} t</b> | Discrepancy: <b style="color:#F87171;">{vendor['CO2_DISCREPANCY_PCT']:.1f}%</b>
+            <p style="font-size: 0.88rem; color: #68727d;">
+                Expected CO₂: <b>{vendor['TOTAL_EXPECTED_CO2']:,.1f} t</b> | Reported CO₂: <b>{vendor['TOTAL_REPORTED_CO2']:,.1f} t</b> | Discrepancy: <b style="color:#d9644a;">{vendor['CO2_DISCREPANCY_PCT']:.1f}%</b>
             </p>
         </div>
         """, unsafe_allow_html=True)
@@ -474,9 +821,9 @@ if nav_page == "📊 Executive Dashboard":
         if run_btn:
             st.markdown(f"""
             #### **Automated Audit Findings**
-            • **Under-Reporting Detection**: Reported carbon emissions are **{vendor['CO2_DISCREPANCY_PCT']:.1f}% lower** than expected under the DEFRA physics model baseline.
-            • **Industry Variance**: Emission intensity deviates significantly from baseline benchmarks in the {vendor['INDUSTRY']} sector.
-            • **Statistical Anomaly**: Isolation Forest assigned an anomaly score indicating suspicious reporting patterns.
+            • **Under-Reporting**: Reported emissions are **{vendor['CO2_DISCREPANCY_PCT']:.1f}% lower** than expected from the emission-factor model.
+            • **Flag basis**: {flag_reasons(vendor)}.
+            • **Caveat**: Expected values use one average factor per transport mode, so this is a prompt for review, not proof of misreporting.
 
             #### **Recommended Audit Actions**
             • Request official fuel purchase receipts and bill of lading documents.
@@ -498,21 +845,42 @@ if nav_page == "📊 Executive Dashboard":
 # -------------------------------------------------------------
 elif nav_page == "🔍 Anomaly Detection Engine":
     st.subheader("Isolation Forest Anomaly Detection Engine")
-    st.caption("Unsupervised multivariate model evaluating supplier transaction variance across 6 features.")
+    st.caption(f"Unsupervised multivariate model evaluating supplier variance across {len(FEATURE_COLS)} features.")
 
     m1, m2, m3 = st.columns(3)
     with m1:
-        st.metric("Model Contamination Rate", "10.0%", "Expected Outliers")
+        st.metric("Model Contamination Rate", f"{CONTAMINATION*100:.1f}%", "Expected Outliers")
     with m2:
-        st.metric("Decision Trees", "200 Estimators", "Isolation Forest Base")
+        st.metric("Decision Trees", f"{N_ESTIMATORS} Estimators", "Isolation Forest Base")
     with m3:
-        st.metric("Feature Matrix Dimension", "6 Variables", "Multivariate Vector")
+        st.metric("Feature Matrix Dimension", f"{len(FEATURE_COLS)} Variables", "Multivariate Vector")
 
     st.markdown("<br>", unsafe_allow_html=True)
-    
-    st.markdown("#### **Supplier Transaction Variance Scatter (Discrepancy % vs Weight Tonnage)**")
+
+    st.markdown("""
+    <div class="chart-card" style="margin-top: 12px;">
+        <div style="margin-bottom: 6px;"><h3 style="margin:0; color:#1d232b;">Supplier Transaction Variance Scatter</h3></div>
+        <div style="color:#68727d; font-size: 0.82rem; margin-bottom: 10px;">Discrepancy % vs weight tonnage for each supplier risk profile.</div>
+    </div>
+    """, unsafe_allow_html=True)
     chart_df = df[["TOTAL_WEIGHT_TONS", "CO2_DISCREPANCY_PCT", "RISK_LEVEL"]].copy()
-    st.scatter_chart(chart_df, x="TOTAL_WEIGHT_TONS", y="CO2_DISCREPANCY_PCT", color="RISK_LEVEL")
+    chart_df = chart_df.dropna()
+
+    scatter_chart = alt.Chart(chart_df).mark_circle(size=110, opacity=0.8).encode(
+        x=alt.X("TOTAL_WEIGHT_TONS:Q", title="Weight Tons", scale=alt.Scale(zero=False)),
+        y=alt.Y("CO2_DISCREPANCY_PCT:Q", title="Discrepancy %", scale=alt.Scale(zero=False)),
+        color=alt.Color(
+            "RISK_LEVEL:N",
+            title="Risk Level",
+            scale=alt.Scale(
+                domain=["LOW RISK", "MEDIUM RISK", "HIGH RISK"],
+                range=["#2d6a4f", "#c98d4d", "#d9644a"]
+            )
+        ),
+        tooltip=["TOTAL_WEIGHT_TONS:Q", "CO2_DISCREPANCY_PCT:Q", "RISK_LEVEL:N"]
+    ).properties(height=420).interactive()
+
+    st.altair_chart(scatter_chart, use_container_width=True)
 
 # -------------------------------------------------------------
 # PAGE 3: SUPPLY CHAIN ANALYTICS
@@ -528,25 +896,25 @@ elif nav_page == "📋 Supply Chain Analytics":
     grid_filtered = df[df["RISK_LEVEL"].isin(selected_risk_cat)] if "RISK_LEVEL" in df.columns else df
 
     grid_show = grid_filtered[[
-        "SUPPLIER_ID", "SUPPLIER_NAME", "COUNTRY", "INDUSTRY", 
-        "TOTAL_SHIPMENTS", "TOTAL_REPORTED_CO2", "TOTAL_EXPECTED_CO2", 
+        "SUPPLIER_ID", "SUPPLIER_NAME", "COUNTRY", "INDUSTRY",
+        "TOTAL_SHIPMENTS", "TOTAL_REPORTED_CO2", "TOTAL_EXPECTED_CO2",
         "CO2_DISCREPANCY_PCT", "RISK_SCORE", "RISK_LEVEL"
     ]].sort_values(by="RISK_SCORE", ascending=False)
 
     grid_show.columns = [
-        "Supplier ID", "Name", "Country", "Industry", 
-        "Shipments", "Reported CO₂ (t)", "Expected CO₂ (t)", 
+        "Supplier ID", "Name", "Country", "Industry",
+        "Shipments", "Reported CO₂ (t)", "Expected CO₂ (t)",
         "Discrepancy %", "Risk Score", "Risk Category"
     ]
 
     styler = grid_show.style
     def highlight_risk(val):
         if val == "HIGH RISK":
-            return 'background-color: rgba(248, 113, 113, 0.18); color: #F87171; font-weight: bold;'
+            return 'background-color: rgba(217, 100, 74, 0.18); color: #d9644a; font-weight: bold;'
         elif val == "MEDIUM RISK":
-            return 'background-color: rgba(251, 191, 36, 0.18); color: #FBBF24; font-weight: bold;'
+            return 'background-color: rgba(201, 141, 77, 0.18); color: #9c6d2a; font-weight: bold;'
         else:
-            return 'background-color: rgba(52, 211, 153, 0.18); color: #34D399; font-weight: bold;'
+            return 'background-color: rgba(45, 106, 79, 0.18); color: #2d6a4f; font-weight: bold;'
 
     if hasattr(styler, "map"):
         styled_df = styler.map(highlight_risk, subset=["Risk Category"])
@@ -560,7 +928,7 @@ elif nav_page == "📋 Supply Chain Analytics":
 # -------------------------------------------------------------
 elif nav_page == "📜 Audit Dossier Reports":
     st.subheader("Compliance Audit Investigation Reports")
-    st.caption("Automated audit investigation summaries, root cause analysis, and regulatory risk exposure.")
+    st.caption("Rule-based audit summaries and suggested follow-up actions for flagged suppliers.")
 
     high_risk_list = df[df['RISK_LEVEL'] == 'HIGH RISK']["SUPPLIER_ID"].tolist() if "RISK_LEVEL" in df.columns else []
     if not high_risk_list:
@@ -575,8 +943,8 @@ elif nav_page == "📜 Audit Dossier Reports":
             st.markdown(f"""
             <div class="css-card-highlight">
                 <h3>AUDIT DOSSIER: {target_v['SUPPLIER_NAME']} ({target_v['SUPPLIER_ID']})</h3>
-                <p>Origin: <b>{target_v['COUNTRY']}</b> | Industry: <b>{target_v['INDUSTRY']}</b> | Risk Score: <b style="color:#F87171;">{target_v['RISK_SCORE']} / 100</b></p>
-                <p>Reported CO₂: <b>{target_v['TOTAL_REPORTED_CO2']:,.1f} t</b> | Expected CO₂: <b>{target_v['TOTAL_EXPECTED_CO2']:,.1f} t</b> | Discrepancy: <b style="color:#F87171;">{target_v['CO2_DISCREPANCY_PCT']:.1f}%</b></p>
+                <p>Origin: <b>{target_v['COUNTRY']}</b> | Industry: <b>{target_v['INDUSTRY']}</b> | Risk Score: <b style="color:#d9644a;">{target_v['RISK_SCORE']} / 100</b></p>
+                <p>Reported CO₂: <b>{target_v['TOTAL_REPORTED_CO2']:,.1f} t</b> | Expected CO₂: <b>{target_v['TOTAL_EXPECTED_CO2']:,.1f} t</b> | Discrepancy: <b style="color:#d9644a;">{target_v['CO2_DISCREPANCY_PCT']:.1f}%</b></p>
             </div>
             """, unsafe_allow_html=True)
 
@@ -585,9 +953,9 @@ elif nav_page == "📜 Audit Dossier Reports":
                 ### 📋 **Executive Compliance Dossier**
                 - **Subject**: {target_v['SUPPLIER_NAME']} ({target_v['SUPPLIER_ID']})
                 - **Risk Level**: {target_v['RISK_LEVEL']} ({target_v['RISK_SCORE']}/100)
-                - **Root Cause**: Self-reported carbon footprint is **{target_v['CO2_DISCREPANCY_PCT']:.1f}% lower** than the DEFRA factor model baseline.
-                - **CBAM Regulatory Exposure**: High financial risk under EU Article 7 guidelines for unverified supply chain disclosures.
-                - **Action Mandate**: Freeze automated certification approvals, request third-party fuel purchase logs, and schedule a mandatory Tier-1 audit review.
+                - **Root Cause (to verify)**: Self-reported carbon footprint is **{target_v['CO2_DISCREPANCY_PCT']:.1f}% lower** than the emission-factor model baseline. Flag basis: {flag_reasons(target_v)}.
+                - **Regulatory Note**: If this supplier's data feeds regulatory declarations (e.g. EU CBAM), unverified figures may carry compliance risk. Confirm with a qualified professional.
+                - **Suggested Actions**: Request third-party fuel purchase logs, hold automated certification approvals pending review, and schedule a Tier-1 audit.
                 """)
     else:
         st.info("No suppliers available for audit report generation.")
@@ -597,15 +965,36 @@ elif nav_page == "📜 Audit Dossier Reports":
 # -------------------------------------------------------------
 elif nav_page == "⚙️ System Architecture":
     st.subheader("System Architecture & Data Warehouse Configuration")
-    st.caption("Connection topology and database schema specs.")
+    st.caption("Live backend status (checked on page load) and configuration.")
 
-    st.markdown("""
-    | Configuration Key | Value | Status |
+    stt = check_backends()
+
+    def mark(ok):
+        return "🟢 OK" if ok else "🔴 Not available"
+
+    if stt["snowflake_configured"]:
+        sf_status = mark(stt["snowflake_connected"])
+        if stt["snowflake_error"]:
+            sf_status += f" — {stt['snowflake_error']}"
+    else:
+        sf_status = "⚪ Not configured (no SNOWFLAKE_* environment variables)"
+
+    st.markdown(f"""
+    | Component | Detail | Status |
     | :--- | :--- | :--- |
-    | **Cloud Platform** | Snowflake (AWS us-east-1) | 🟢 Connected |
-    | **Database** | `ECOCHAIN_DB` | 🟢 Active |
-    | **Schema** | `SCOPE3` | 🟢 Active |
-    | **Stage Area** | `@CSV_STAGE` | 🟢 Verified |
-    | **Compute Warehouse** | `COMPUTE_WH` | 🟢 Running |
-    | **Snowpark Python API** | Enabled | 🟢 In-Database Processing Active |
+    | **Local DuckDB file** | `ecochain.db` | {mark(stt['duckdb_file'])} |
+    | **DuckDB tables** | `SUPPLIER_ANALYTICS`, `SUPPLIER_RISK_SCORES` | {mark(stt['duckdb_tables'])} |
+    | **Snowflake connection** | `ECOCHAIN_DB.SCOPE3` via `COMPUTE_WH` | {sf_status} |
+    | **Active baseline backend** | Used by the "Snowflake / Big Data DWH" mode | {baseline_backend_name()} |
     """)
+
+    st.markdown("#### Active model configuration")
+    st.markdown(f"""
+    | Setting | Value |
+    | :--- | :--- |
+    | Emission factors (t CO₂ per tonne-km) | {", ".join(f"{k}: {v}" for k, v in EMISSION_FACTORS.items())} |
+    | High-risk discrepancy threshold | {HIGH_DISC_PCT:.0f}% |
+    | Medium-risk discrepancy threshold | {MED_DISC_PCT:.0f}% |
+    | Isolation Forest | {N_ESTIMATORS} trees, contamination {CONTAMINATION*100:.0f}% |
+    """)
+    

@@ -27,9 +27,9 @@ def run_duckdb_pipeline():
             CASE 
                 WHEN s.TRANSPORT_MODE = 'AIR' THEN 0.0005
                 WHEN s.TRANSPORT_MODE = 'TRUCK' THEN 0.000105
-                WHEN s.TRANSPORT_MODE = 'RAIL' THEN 0.0003
-                WHEN s.TRANSPORT_MODE = 'SEA' THEN 0.00012
-                ELSE 0.00005
+                WHEN s.TRANSPORT_MODE = 'RAIL' THEN 0.00003
+                WHEN s.TRANSPORT_MODE = 'SEA' THEN 0.000012
+                ELSE NULL
             END
         )), 2) AS TOTAL_EXPECTED_CO2,
 
