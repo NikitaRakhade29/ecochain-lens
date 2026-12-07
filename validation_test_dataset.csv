@@ -1,31 +1,101 @@
-SUPPLIER_ID,SUPPLIER_NAME,COUNTRY,INDUSTRY,TRANSPORT_MODE,WEIGHT_TONS,DISTANCE_KM,REPORTED_CO2_TONS
-SUP-1001,Global Steel Corp,India,Steel,TRUCK,45.5,850.0,4.06
-SUP-1002,ChemTech Asia,China,Chemicals,SEA,120.0,6200.0,89.28
-SUP-1003,Apex Logistics,Japan,Electronics,AIR,15.0,4500.0,5.00
-SUP-1004,Sino Express,China,Textiles,TRUCK,30.0,1200.0,3.78
-SUP-1005,Euro Trans,Germany,Automotive,RAIL,80.0,1500.0,3.60
-SUP-1006,Nippon Energy,Japan,Electronics,SEA,200.0,8500.0,204.00
-SUP-1007,Bavaria Motors,Germany,Automotive,TRUCK,55.0,950.0,5.49
-SUP-1008,Vanguard Freight,USA,Logistics,AIR,25.0,5200.0,8.00
-SUP-1009,Delta Chemicals,USA,Chemicals,TRUCK,40.0,1100.0,4.62
-SUP-1010,Pacific Shipping,Vietnam,Textiles,SEA,150.0,4800.0,86.40
-SUP-1011,Bharat Materials,India,Steel,RAIL,95.0,1300.0,3.71
-SUP-1012,Shanghai Heavy,China,Manufacturing,SEA,300.0,9200.0,331.20
-SUP-1013,Rhein Metals,Germany,Steel,TRUCK,60.0,800.0,5.04
-SUP-1014,Tokyo Precision,Japan,Electronics,AIR,12.0,3800.0,22.80
-SUP-1015,Seoul Semiconductors,South Korea,Electronics,AIR,18.0,4200.0,37.80
-SUP-1016,Hanoi Garments,Vietnam,Textiles,SEA,110.0,5400.0,71.28
-SUP-1017,Santos Export,Brazil,Agriculture,SEA,250.0,9800.0,294.00
-SUP-1018,Indo Synthetic,India,Chemicals,TRUCK,35.0,1400.0,5.15
-SUP-1019,Krupp Industrial,Germany,Manufacturing,RAIL,120.0,1800.0,6.48
-SUP-1020,American Cargo,USA,Logistics,TRUCK,50.0,1600.0,8.40
-SUP-1021,Jiangsu Polymers,China,Chemicals,SEA,180.0,7200.0,155.52
-SUP-1022,Busan Maritime,South Korea,Logistics,SEA,220.0,8100.0,213.84
-SUP-1023,Frankfurt Auto,Germany,Automotive,TRUCK,42.0,650.0,2.87
-SUP-1024,Osaka Robotics,Japan,Electronics,AIR,10.0,4100.0,20.50
-SUP-1025,Deccan Power,India,Steel,RAIL,110.0,1600.0,5.28
-SUP-1026,Guangdong Supply,China,Textiles,SEA,140.0,6500.0,109.20
-SUP-1027,Sao Paulo Agro,Brazil,Agriculture,SEA,280.0,10500.0,352.80
-SUP-1028,Michigan Freight,USA,Automotive,TRUCK,65.0,1300.0,8.87
-SUP-1029,MeKong Trading,Vietnam,Textiles,SEA,90.0,4200.0,45.36
-SUP-1030,Essen Steelwork,Germany,Steel,RAIL,130.0,1400.0,5.46
+SUPPLIER_ID,SUPPLIER_NAME,COUNTRY,INDUSTRY,TRANSPORT_MODE,WEIGHT_TONS,DISTANCE_KM,REPORTED_CO2_TONS,IS_ANOMALY
+SUP-1001,Vendor_1001,South Korea,Textiles,TRUCK,34.58,1706.4,4.6244,1
+SUP-1002,Vendor_1002,China,Textiles,SEA,303.64,3443.5,18.2973,0
+SUP-1003,Vendor_1003,Vietnam,Textiles,SEA,352.77,8630.4,50.4677,0
+SUP-1004,Vendor_1004,Japan,Steel,SEA,626.8,5082.2,48.6752,0
+SUP-1005,Vendor_1005,USA,Chemicals,SEA,1326.71,5508.0,70.2585,1
+SUP-1006,Vendor_1006,Brazil,Steel,SEA,1151.85,2189.0,39.606,0
+SUP-1007,Vendor_1007,Japan,Electronics,TRUCK,9.3,1744.2,1.7329,0
+SUP-1008,Vendor_1008,India,Textiles,RAIL,228.55,3093.0,17.6904,0
+SUP-1009,Vendor_1009,Vietnam,Automotive,TRUCK,28.93,704.2,2.1178,0
+SUP-1010,Vendor_1010,Germany,Steel,TRUCK,36.82,356.8,1.0476,1
+SUP-1011,Vendor_1011,Brazil,Electronics,AIR,19.07,7446.3,118.4361,0
+SUP-1012,Vendor_1012,USA,Automotive,SEA,1241.36,2107.0,43.2459,0
+SUP-1013,Vendor_1013,China,Chemicals,RAIL,224.68,2622.7,14.388,0
+SUP-1014,Vendor_1014,Germany,Pharmaceuticals,SEA,608.38,3345.5,31.7995,0
+SUP-1015,Vendor_1015,India,Pharmaceuticals,SEA,902.67,4550.5,63.1888,0
+SUP-1016,Vendor_1016,South Korea,Textiles,AIR,11.67,8839.2,93.0632,0
+SUP-1017,Vendor_1017,Brazil,Electronics,TRUCK,36.38,1362.7,5.2168,0
+SUP-1018,Vendor_1018,India,Steel,AIR,22.08,4175.5,89.9303,0
+SUP-1019,Vendor_1019,Japan,Chemicals,SEA,702.0,5896.4,72.7429,0
+SUP-1020,Vendor_1020,China,Textiles,TRUCK,33.21,1250.0,4.4857,0
+SUP-1021,Vendor_1021,Japan,Chemicals,TRUCK,39.0,665.6,2.6336,0
+SUP-1022,Vendor_1022,Brazil,Pharmaceuticals,RAIL,58.25,981.3,1.125,1
+SUP-1023,Vendor_1023,China,Textiles,TRUCK,8.93,1126.4,1.0374,0
+SUP-1024,Vendor_1024,Brazil,Electronics,RAIL,277.34,1281.3,10.0258,0
+SUP-1025,Vendor_1025,Japan,Steel,TRUCK,26.98,1179.9,3.0883,0
+SUP-1026,Vendor_1026,South Korea,Automotive,TRUCK,19.4,1398.9,2.9877,0
+SUP-1027,Vendor_1027,Japan,Pharmaceuticals,TRUCK,8.96,1652.7,1.6262,0
+SUP-1028,Vendor_1028,China,Steel,TRUCK,23.32,1656.6,3.638,0
+SUP-1029,Vendor_1029,South Korea,Chemicals,AIR,1.49,2872.7,3.6561,0
+SUP-1030,Vendor_1030,India,Steel,TRUCK,24.85,166.3,0.4357,0
+SUP-1031,Vendor_1031,Vietnam,Pharmaceuticals,AIR,17.27,972.8,14.5375,0
+SUP-1032,Vendor_1032,China,Textiles,RAIL,233.82,2897.1,18.0502,0
+SUP-1033,Vendor_1033,China,Automotive,TRUCK,11.69,1076.5,1.1832,0
+SUP-1034,Vendor_1034,Vietnam,Electronics,RAIL,385.63,3032.8,27.4946,0
+SUP-1035,Vendor_1035,China,Automotive,SEA,545.2,2845.4,25.6404,0
+SUP-1036,Vendor_1036,Germany,Steel,TRUCK,15.98,1566.8,2.747,0
+SUP-1037,Vendor_1037,Vietnam,Textiles,RAIL,316.07,3124.4,23.9635,0
+SUP-1038,Vendor_1038,USA,Textiles,RAIL,269.95,2249.9,6.1703,1
+SUP-1039,Vendor_1039,Germany,Chemicals,RAIL,267.5,2936.4,14.4374,1
+SUP-1040,Vendor_1040,China,Steel,RAIL,299.94,3075.3,25.6982,0
+SUP-1041,Vendor_1041,China,Textiles,RAIL,49.61,2382.6,2.8789,0
+SUP-1042,Vendor_1042,South Korea,Electronics,SEA,1422.73,4844.9,105.6208,0
+SUP-1043,Vendor_1043,Brazil,Steel,TRUCK,28.0,271.9,0.7696,0
+SUP-1044,Vendor_1044,Germany,Electronics,SEA,1027.42,8229.1,132.9337,0
+SUP-1045,Vendor_1045,China,Chemicals,SEA,855.33,3612.9,47.2978,0
+SUP-1046,Vendor_1046,Brazil,Textiles,SEA,740.4,2611.5,32.7444,0
+SUP-1047,Vendor_1047,South Korea,Steel,AIR,8.19,1435.9,11.1336,0
+SUP-1048,Vendor_1048,Japan,Pharmaceuticals,TRUCK,9.66,322.2,0.2953,0
+SUP-1049,Vendor_1049,USA,Textiles,AIR,7.46,3312.6,23.705,0
+SUP-1050,Vendor_1050,Brazil,Electronics,SEA,362.0,5261.1,33.0582,0
+SUP-1051,Vendor_1051,India,Automotive,AIR,18.06,1593.8,27.0651,0
+SUP-1052,Vendor_1052,Japan,Steel,AIR,20.82,6328.4,115.4375,0
+SUP-1053,Vendor_1053,Germany,Chemicals,RAIL,226.76,2723.9,14.968,0
+SUP-1054,Vendor_1054,Vietnam,Steel,AIR,13.87,6936.3,93.3903,0
+SUP-1055,Vendor_1055,China,Automotive,TRUCK,11.45,1459.2,1.7803,0
+SUP-1056,Vendor_1056,India,Automotive,SEA,1495.48,9043.8,232.9774,0
+SUP-1057,Vendor_1057,Brazil,Automotive,TRUCK,18.83,1190.1,2.1743,0
+SUP-1058,Vendor_1058,China,Electronics,TRUCK,31.52,1326.2,4.2812,0
+SUP-1059,Vendor_1059,USA,Textiles,RAIL,191.12,406.7,2.146,0
+SUP-1060,Vendor_1060,Brazil,Electronics,SEA,642.53,6110.2,66.0923,0
+SUP-1061,Vendor_1061,Brazil,Steel,RAIL,339.03,3242.3,27.7541,0
+SUP-1062,Vendor_1062,Germany,Automotive,AIR,19.25,8942.2,143.919,0
+SUP-1063,Vendor_1063,USA,Steel,RAIL,337.12,3245.8,26.1349,0
+SUP-1064,Vendor_1064,Vietnam,Textiles,SEA,1483.02,2875.7,64.3036,0
+SUP-1065,Vendor_1065,USA,Pharmaceuticals,AIR,11.71,6953.2,68.698,0
+SUP-1066,Vendor_1066,Germany,Electronics,SEA,404.07,7768.3,46.2238,0
+SUP-1067,Vendor_1067,USA,Automotive,AIR,1.78,3373.2,5.1974,0
+SUP-1068,Vendor_1068,Germany,Pharmaceuticals,RAIL,203.81,481.7,2.7871,0
+SUP-1069,Vendor_1069,Japan,Chemicals,AIR,22.99,2821.9,57.1127,0
+SUP-1070,Vendor_1070,Brazil,Steel,AIR,4.0,1070.8,3.8548,0
+SUP-1071,Vendor_1071,South Korea,Chemicals,TRUCK,11.17,1562.8,1.8021,0
+SUP-1072,Vendor_1072,Brazil,Chemicals,RAIL,281.15,1150.8,8.4023,0
+SUP-1073,Vendor_1073,South Korea,Electronics,AIR,13.39,5954.0,72.2223,0
+SUP-1074,Vendor_1074,Germany,Steel,AIR,19.98,7962.2,133.9042,0
+SUP-1075,Vendor_1075,China,Chemicals,AIR,3.72,8832.7,32.1618,0
+SUP-1076,Vendor_1076,USA,Electronics,TRUCK,38.95,453.3,1.8308,0
+SUP-1077,Vendor_1077,Germany,Textiles,SEA,1380.94,2304.0,49.3947,0
+SUP-1078,Vendor_1078,Brazil,Pharmaceuticals,RAIL,63.9,1057.0,0.9757,1
+SUP-1079,Vendor_1079,Brazil,Automotive,RAIL,313.95,2952.7,25.1946,0
+SUP-1080,Vendor_1080,Germany,Chemicals,SEA,1289.57,7111.1,154.7926,0
+SUP-1081,Vendor_1081,USA,Pharmaceuticals,SEA,334.7,7673.9,38.6364,0
+SUP-1082,Vendor_1082,Vietnam,Steel,AIR,15.32,3501.4,52.4577,0
+SUP-1083,Vendor_1083,USA,Textiles,SEA,820.25,2686.7,38.8315,0
+SUP-1084,Vendor_1084,USA,Automotive,RAIL,329.32,1202.2,10.8436,0
+SUP-1085,Vendor_1085,China,Electronics,TRUCK,27.53,1716.0,4.8273,0
+SUP-1086,Vendor_1086,USA,Automotive,AIR,17.61,7647.5,117.1279,0
+SUP-1087,Vendor_1087,China,Steel,RAIL,115.25,2065.4,6.4795,0
+SUP-1088,Vendor_1088,Brazil,Electronics,AIR,18.47,926.5,16.8016,0
+SUP-1089,Vendor_1089,South Korea,Automotive,SEA,672.7,7403.3,80.6549,0
+SUP-1090,Vendor_1090,India,Pharmaceuticals,AIR,3.03,5414.9,14.9279,0
+SUP-1091,Vendor_1091,India,Textiles,TRUCK,6.39,869.8,0.5907,0
+SUP-1092,Vendor_1092,India,Chemicals,RAIL,66.7,2198.3,3.5769,0
+SUP-1093,Vendor_1093,Brazil,Automotive,RAIL,356.33,933.1,8.5097,0
+SUP-1094,Vendor_1094,China,Electronics,AIR,17.98,5338.4,61.5662,1
+SUP-1095,Vendor_1095,Japan,Textiles,SEA,968.54,8141.9,131.6461,0
+SUP-1096,Vendor_1096,China,Automotive,AIR,10.75,5378.3,50.919,0
+SUP-1097,Vendor_1097,South Korea,Textiles,TRUCK,18.32,893.3,1.7814,0
+SUP-1098,Vendor_1098,USA,Pharmaceuticals,RAIL,161.69,2945.8,6.4152,1
+SUP-1099,Vendor_1099,South Korea,Steel,RAIL,322.69,1731.3,9.68,1
+SUP-1100,Vendor_1100,USA,Textiles,AIR,10.36,7854.7,74.3518,0
