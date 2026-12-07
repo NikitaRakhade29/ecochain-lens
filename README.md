@@ -1,158 +1,123 @@
-# EcoChain Lens: Scope 3 Carbon Audit and Greenwashing Detection Platform
+# EcoChain Lens
 
-## Overview
+EcoChain Lens is a data and machine learning project that helps spot suppliers who may be under-reporting their shipping (Scope 3) carbon emissions.
 
-**EcoChain Lens** is a big data and AI prototype for auditing supply chain (Scope 3) carbon emissions. It is built on **Snowflake**, **Snowpark Python**, an **Isolation Forest** anomaly model, and a **generative AI** summarizer.
+It calculates how much CO2 each supplier's shipments *should* produce using UK Government (DESNZ / DEFRA) freight emission factors, compares that against what the supplier *reported*, and highlights the biggest gaps in a Streamlit dashboard.
 
-The platform:
+> **Note:** The datasets used here are synthetic (generated for testing and learning). They do not represent real companies.
+> 
+<img width="1887" height="828" alt="image" src="https://github.com/user-attachments/assets/86afb173-5f91-406e-9c2a-62e65bdc0ab7" />
 
-- Calculates expected Scope 3 emissions from shipment records using **DEFRA emission factors**.
-- Flags suspicious under-reporting (possible greenwashing) with a hybrid of machine learning and a rule-based check.
-- Generates executive audit summaries through an LLM.
-- Presents everything in a multi-page Streamlit console.
+<img width="1862" height="827" alt="image" src="https://github.com/user-attachments/assets/77629653-76c8-4aef-9ae6-ddd921744dc9" />
 
-![EcoChain Lens dashboard screenshot](https://github.com/user-attachments/assets/92df7dd2-eac6-4de6-bebf-9d09b48ede21)
+<img width="1898" height="802" alt="image" src="https://github.com/user-attachments/assets/9c07b58e-ad63-4be6-bb65-4925078888e7" />
 
-> **Note:** The datasets in this repository are synthetic and were generated for demonstration and testing. They do not contain real company data.
 
 ---
 
-## System Architecture
+## How It Works
+
+1. **Generate data:** Creates 5,000 synthetic suppliers and 200,000 shipments (including planted under-reporters and noisy honest suppliers).
+2. **Process in a warehouse:** Loads the data into **DuckDB** (local, offline) or **Snowflake** (cloud) and calculates expected CO2 per supplier using SQL (`Weight × Distance × DEFRA Factor`).
+3. **Score risk:** Combines the CO2 gap percentage with a 4-feature **Isolation Forest** model to assign each supplier a risk score (0–100) and a rating (`LOW`, `MEDIUM`, or `HIGH`).
+4. **Review in the dashboard:** Lets you explore the results, filter suppliers, upload your own CSV/Excel file, and generate plain-English audit summaries (using a built-in template or optional **Groq AI**).
+
+---
+
+## Project Structure
 
 ```text
-CSV / Excel file -> Snowflake Stage (@CSV_STAGE) -> Snowpark CO2 Transforms -> Isolation Forest (Risk Engine) -> LLM Audit Summary -> Streamlit Console
+ecochain-lens/
+├── 01_generate_dataset.py       # Creates 5k suppliers, 200k shipments, and ground-truth labels
+├── 02_duckdb_fallback.py        # Local offline pipeline using DuckDB (creates ecochain.db)
+├── 02_snowflake_setup.sql       # Snowflake database, tables, and stage setup
+├── 02_snowflake_pipeline.py     # Cloud pipeline that loads CSVs into Snowflake
+├── 03_ml_isolation_forest.py    # Runs the risk scoring and saves SUPPLIER_RISK_SCORES
+├── app.py                       # 3-page Streamlit dashboard (Overview, Suppliers, How it works)
+├── audit_text.py                # Builds template or Groq AI audit summaries
+├── evaluate.py                  # Measures Precision, Recall, and F1 on synthetic test data
+├── factors.py                   # Single source of truth for UK DEFRA emission factors
+├── risk_engine.py               # Shared validation, aggregation, and Isolation Forest logic
+├── sql_templates.py             # Shared SQL query for both DuckDB and Snowflake
+├── make_validation_dataset.py   # Generates the 100-row validation_test_dataset.csv
+├── validation_test_dataset.csv  # 100-supplier sample dataset for quick testing
+└── requirements.txt             # Python dependencies
 ```
 
-| Layer | Component | Role |
-| :--- | :--- | :--- |
-| Ingestion | `@CSV_STAGE` / file uploader | Loads supplier shipment transactions from CSV or Excel files |
-| Storage | Snowflake data warehouse (`ECOCHAIN_DB`) | Stores the shipment records (the synthetic dataset has 200,000 rows) |
-| In-database compute | Snowpark Python API | Calculates expected CO2 emissions inside Snowflake: `Weight x Distance x DEFRA emission factor` |
-| Risk engine | Isolation Forest (scikit-learn) + rule | Unsupervised multivariate anomaly detection, combined with a rule that flags a discrepancy of 40% or more |
-| Audit summarizer | Groq Cloud LLM API | Writes audit findings, possible CBAM risk exposure, and suggested actions |
-| Interface | Streamlit | Multi-page console with an Executive Dashboard, ML Engine, and Supply Grid |
-
 ---
 
-## Features
+## How to Run Locally (DuckDB)
 
-- **Snowflake warehouse:** Columnar storage with in-database Snowpark DataFrame processing.
-- **DEFRA-based emission model:** Calculates expected emissions for air, sea, road, and rail freight.
-- **Hybrid risk engine:** Combines a 6-feature Isolation Forest with a deterministic 40% discrepancy threshold.
-- **LLM audit summaries:** Generates a plain-language report covering likely causes and CBAM-related risk.
-- **Live telemetry (optional):** Pulls data from the Open-Meteo REST API to monitor pollution near global shipping ports.
-- **Custom uploader:** Lets users upload their own CSV or Excel shipment files.
-
----
-
-## Model Validation
-
-The model was evaluated on a 100-row validation set (`validation_test_dataset.csv`) in which **10% of the records are injected under-reporting anomalies**.
-
-| Metric | Score |
-| :--- | :--- |
-| Precision | 71.4% |
-| Recall | 100.0% |
-| F1-score | 83.3% |
-
-The model caught all injected anomalies (no false negatives) but also flagged some normal records (false positives).
-
-> **Limitations:** The validation set is small and synthetic, so these scores show the approach works on controlled data. They are not a guarantee of performance on real supply chain data. The 200,000-row dataset created by `generate_dataset.py` is a separate dataset and uses a 5% injected anomaly rate.
-
----
-
-## Getting Started
-
-### Prerequisites
-
-- Python 3.9 or later
-- A Snowflake account (optional; see the local option below)
-- A Groq API key for the LLM audit summaries
+You do not need a Snowflake or Groq account to run this project.
 
 ### 1. Install dependencies
-
 ```bash
 pip install -r requirements.txt
 ```
 
-### 2. Configure credentials
-
-Create a `.env` file (or set environment variables) with your own values. Never commit this file to GitHub.
-
+### 2. Generate the dataset
 ```bash
-GROQ_API_KEY=your_groq_api_key
-# Snowflake credentials, only needed for the cloud option
-SNOWFLAKE_ACCOUNT=your_account
-SNOWFLAKE_USER=your_user
-SNOWFLAKE_PASSWORD=your_password
+python 01_generate_dataset.py
 ```
 
-### 3. Generate the dataset
-
+### 3. Build the local database
 ```bash
-python generate_dataset.py
+python 02_duckdb_fallback.py
 ```
 
-This creates a synthetic dataset of 200,000 shipment transactions.
-
-### 4. Process the data (choose one option)
-
-**Option A: Snowflake (cloud)**
-
+### 4. Run the ML risk scoring
 ```bash
-# Run snowflake_setup.sql in Snowflake first to create the database, tables, and stage
-python snowflake_pipeline.py
+python 03_ml_isolation_forest.py
 ```
 
-**Option B: DuckDB (local, no Snowflake account needed)**
-
+### 5. Check model accuracy (optional)
 ```bash
-python duckdb_fallback.py
-```
-
-### 5. Train and run the anomaly model
-
-```bash
-python ml_isolation_forest.py
+python evaluate.py --validation --warehouse
 ```
 
 ### 6. Launch the dashboard
-
 ```bash
 streamlit run app.py
 ```
 
 ---
 
-## Repository Structure
+## Optional: Cloud & AI Setup
 
-```text
-ecochain-lens/
-├── app.py                       # Streamlit multi-page dashboard
-├── snowflake_setup.sql          # Snowflake schema and stage creation (DDL)
-├── snowflake_pipeline.py        # Snowpark pipeline and COPY INTO loader
-├── duckdb_fallback.py           # Local offline fallback using DuckDB
-├── ml_isolation_forest.py       # Isolation Forest risk model
-├── generate_dataset.py          # Generates 200k synthetic records (5% anomalies)
-├── validation_test_dataset.csv  # 100-row validation set (10% anomalies)
-├── requirements.txt             # Python dependencies
-└── README.md                    # Project documentation
+If you want to use **Snowflake** instead of DuckDB, or **Groq** for AI-written audit notes, set these environment variables (or add them to a `.env` file, which is ignored by Git):
+
+```bash
+# Optional: AI-written audit summaries
+GROQ_API_KEY=your_groq_api_key
+
+# Optional: Snowflake cloud warehouse (run 02_snowflake_setup.sql in Snowflake first)
+SNOWFLAKE_ACCOUNT=your_account
+SNOWFLAKE_USER=your_username
+SNOWFLAKE_PASSWORD=your_password
 ```
+
+Then run `python 02_snowflake_pipeline.py` instead of the DuckDB script.
 
 ---
 
 ## Tech Stack
 
-Python, Snowflake, Snowpark, DuckDB, scikit-learn (Isolation Forest), Groq LLM API, Streamlit, Open-Meteo API
+- **Language:** Python
+- **Data Warehouse:** DuckDB (local) / Snowflake (cloud)
+- **Machine Learning:** scikit-learn (Isolation Forest), pandas
+- **Dashboard:** Streamlit, Altair
+- **AI Summaries (optional):** Groq API (`llama-3.3-70b-versatile`)
 
 ---
 
-## Disclaimer
+## Limitations & Disclaimer
 
-The LLM-generated audit summaries, including any CBAM risk statements, are informational only and are not legal, financial, or regulatory advice. Always verify results with a qualified professional.
+- A high CO2 gap is a starting point for asking questions, not proof of fraud. Differences in routes, vehicle types, or calculation methods can also cause gaps.
+- Before using this for real reporting, verify the four emission factors in `factors.py` against the official UK Government DESNZ/DEFRA spreadsheet.
+- Audit summaries are informational only and are not legal, financial, or regulatory advice.
 
 ---
 
 ## Author
 
-**Nikita Rakhade**: [LinkedIn](https://linkedin.com/in/nikita-rakhade) | [GitHub](https://github.com/NikitaRakhade29)
+**Nikita Rakhade** — [LinkedIn](https://linkedin.com/in/nikita-rakhade) | [GitHub](https://github.com/NikitaRakhade29)
