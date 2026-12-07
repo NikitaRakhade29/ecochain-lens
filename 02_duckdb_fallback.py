@@ -1,56 +1,42 @@
+"""Local, offline pipeline: loads the CSVs into DuckDB and builds SUPPLIER_ANALYTICS."""
+from pathlib import Path
 import duckdb
+from sql_templates import analytics_sql
+
+BASE = Path(__file__).resolve().parent
+DB_PATH = BASE / "ecochain.db"
 
 
-def run_duckdb_pipeline():
-    print("Executing Local DuckDB Pipeline (Offline OLAP Engine)...")
-    db_path = "ecochain.db"
-    conn = duckdb.connect(db_path)
+def run_duckdb_pipeline() -> bool:
+    sup_csv = BASE / "suppliers_5k.csv"
+    ship_csv = BASE / "shipments_200k.csv"
 
-    # 1. Load CSVs
-    conn.execute("CREATE OR REPLACE TABLE suppliers AS SELECT * FROM read_csv_auto('suppliers_5k.csv')")
-    conn.execute("CREATE OR REPLACE TABLE shipments AS SELECT * FROM read_csv_auto('shipments_200k.csv')")
+    if not (sup_csv.exists() and ship_csv.exists()):
+        print("CSV files not found. Run 01_generate_dataset.py first.")
+        return False
 
-    # 2. In-Database Analytics & Aggregations (UK DESNZ / DEFRA 2026 Factors in tCO2e / tonne-km)
-    sql = """
-    CREATE OR REPLACE TABLE SUPPLIER_ANALYTICS AS
-    SELECT
-        s.SUPPLIER_ID,
-        sup.SUPPLIER_NAME,
-        sup.COUNTRY,
-        sup.INDUSTRY,
-        COUNT(s.SHIPMENT_ID) AS TOTAL_SHIPMENTS,
-        ROUND(SUM(s.WEIGHT_TONS), 2) AS TOTAL_WEIGHT_TONS,
-        ROUND(SUM(s.DISTANCE_KM), 2) AS TOTAL_DISTANCE_KM,
-        ROUND(SUM(s.REPORTED_CO2_TONS), 2) AS TOTAL_REPORTED_CO2,
+    print("Running local DuckDB pipeline ...")
+    conn = duckdb.connect(str(DB_PATH))
 
-        ROUND(SUM(s.WEIGHT_TONS * s.DISTANCE_KM * (
-            CASE
-                WHEN UPPER(s.TRANSPORT_MODE) = 'AIR'   THEN 0.00089939
-                WHEN UPPER(s.TRANSPORT_MODE) = 'TRUCK' THEN 0.00010356
-                WHEN UPPER(s.TRANSPORT_MODE) = 'RAIL'  THEN 0.00002583
-                WHEN UPPER(s.TRANSPORT_MODE) = 'SEA'   THEN 0.00001612
-                ELSE 0.00010356
-            END
-        )), 2) AS TOTAL_EXPECTED_CO2,
+    # Escape single quotes in file paths so SQL never breaks
+    sup_path = sup_csv.as_posix().replace("'", "''")
+    ship_path = ship_csv.as_posix().replace("'", "''")
 
-        ROUND(
-            CAST(SUM(CASE WHEN UPPER(s.TRANSPORT_MODE) = 'AIR' THEN 1 ELSE 0 END) AS DOUBLE)
-            / NULLIF(COUNT(s.SHIPMENT_ID), 0),
-            4
-        ) AS AIR_RATIO
+    conn.execute(f"CREATE OR REPLACE TABLE SUPPLIERS AS SELECT * FROM read_csv_auto('{sup_path}')")
+    conn.execute(f"CREATE OR REPLACE TABLE SHIPMENTS AS SELECT * FROM read_csv_auto('{ship_path}')")
+    conn.execute(analytics_sql("SHIPMENTS", "SUPPLIERS", "DOUBLE"))
 
-    FROM shipments s
-    JOIN suppliers sup ON s.SUPPLIER_ID = sup.SUPPLIER_ID
-    GROUP BY s.SUPPLIER_ID, sup.SUPPLIER_NAME, sup.COUNTRY, sup.INDUSTRY;
-    """
-    conn.execute(sql)
+    n_ship = conn.execute("SELECT COUNT(*) FROM SHIPMENTS").fetchone()[0]
+    n_sup, ship_in_analytics, expected, reported, unmapped = conn.execute(
+        "SELECT COUNT(*), SUM(TOTAL_SHIPMENTS), SUM(TOTAL_EXPECTED_CO2), SUM(TOTAL_REPORTED_CO2), "
+        "SUM(UNMAPPED_MODE_SHIPMENTS) FROM SUPPLIER_ANALYTICS"
+    ).fetchone()
 
-    cnt = conn.execute("SELECT COUNT(*) FROM SUPPLIER_ANALYTICS").fetchone()[0]
-    total_co2 = conn.execute("SELECT ROUND(SUM(TOTAL_EXPECTED_CO2), 2) FROM SUPPLIER_ANALYTICS").fetchone()[0]
+    print(f"  suppliers: {n_sup:,} | shipments loaded: {n_ship:,} | shipments in analytics: {int(ship_in_analytics):,}")
+    print(f"  expected CO2: {expected:,.1f} t | reported CO2: {reported:,.1f} t | unmapped-mode shipments: {int(unmapped)}")
 
-    print("DuckDB Local OLAP Execution Completed:")
-    print(f"   - Suppliers Processed: {cnt:,}")
-    print(f"   - Total Expected Scope 3 CO2: {total_co2:,.2f} Tons")
+    if int(ship_in_analytics) != n_ship:
+        print("  WARNING: some shipments were lost in the join - check SUPPLIER_ID values.")
 
     conn.close()
     return True

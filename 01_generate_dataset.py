@@ -1,97 +1,89 @@
-import csv
-import random
-import uuid
-import time
-import os
+"""
+Generates a SYNTHETIC dataset: 5,000 suppliers and 200,000 shipments.
 
-# Official UK Government (DESNZ / DEFRA) 2026 GHG Conversion Factors — Freighting Goods
-# Converted from kg CO2e / tonne-km to metric tonnes CO2e / tonne-km (divided by 1,000)
-# - AIR:   0.89939 kg/tkm -> 0.00089939 t/tkm (International/Long-haul air freight, with RF)
-# - TRUCK: 0.10356 kg/tkm -> 0.00010356 t/tkm (All HGVs, non-refrigerated, average laden)
-# - RAIL:  0.02583 kg/tkm -> 0.00002583 t/tkm (Rail freight train)
-# - SEA:   0.01612 kg/tkm -> 0.00001612 t/tkm (Container ship, average)
-DEFRA_2026_FACTORS = {
-    "AIR": 0.00089939,
-    "TRUCK": 0.00010356,
-    "RAIL": 0.00002583,
-    "SEA": 0.00001612,
+Outputs (in this folder):
+  suppliers_5k.csv    supplier master data
+  shipments_200k.csv  shipment rows with REPORTED CO2
+  supplier_labels.csv ground truth, used ONLY by evaluate.py (never loaded into the warehouse)
+
+Supplier behaviour (decided per supplier, not per shipment):
+  - 5 %  "under_reporter"  report 20-70 % less CO2 than DEFRA says they should
+  - 8 %  "sloppy_honest"   systematically 10-20 % off (about half over-report): NOT fraud, a hard negative
+  - 87 % "clean"           report within about +/-4 % of the expected value
+"""
+import csv
+import os
+import random
+import time
+from pathlib import Path
+
+from factors import FACTORS, MODES
+
+BASE = Path(__file__).resolve().parent
+COUNTRIES = ["India", "China", "Germany", "USA", "Vietnam", "Japan", "Brazil", "South Korea"]
+SECTORS = ["Steel", "Chemicals", "Electronics", "Textiles", "Automotive", "Pharmaceuticals"]
+
+# Realistic (weight t, distance km) ranges per mode
+RANGES = {
+    "TRUCK": ((2, 40), (50, 2000)),
+    "RAIL": ((20, 400), (200, 4000)),
+    "SEA": ((50, 1500), (1500, 9500)),
+    "AIR": ((0.5, 25), (500, 9500)),
 }
 
 
-def generate_ecochain_data(suppliers_count=5000, shipments_count=200000, fraud_rate=0.05, output_dir="."):
-    print(f"Generating EcoChain Lens Dataset: {suppliers_count:,} Suppliers & {shipments_count:,} Shipments...")
-    start_time = time.time()
-    random.seed(42)
-
+def generate(suppliers_count=5000, shipments_count=200_000, output_dir=BASE, seed=42):
+    random.seed(seed)
+    output_dir = Path(output_dir)
     os.makedirs(output_dir, exist_ok=True)
-    suppliers_file = os.path.join(output_dir, "suppliers_5k.csv")
-    shipments_file = os.path.join(output_dir, "shipments_200k.csv")
+    start = time.time()
+    print(f"Generating {suppliers_count:,} suppliers and {shipments_count:,} shipments ...")
 
-    # 1. Generate Suppliers
-    countries = ["India", "China", "Germany", "USA", "Vietnam", "Japan", "Brazil", "South Korea"]
-    sectors = ["Steel", "Chemicals", "Electronics", "Textiles", "Automotive", "Pharmaceuticals"]
+    ids = [f"SUP-{1000 + i}" for i in range(1, suppliers_count + 1)]
+    shuffled = ids[:]
+    random.shuffle(shuffled)
 
-    all_supplier_ids = [f"SUP-{1000 + i}" for i in range(1, suppliers_count + 1)]
+    n_fraud = int(suppliers_count * 0.05)
+    n_sloppy = int(suppliers_count * 0.08)
+    bias, scenario = {}, {}
 
-    # Pre-select 5% of suppliers as systematic greenwashing offenders
-    fraud_suppliers = set(random.sample(all_supplier_ids, int(suppliers_count * fraud_rate)))
+    for sid in shuffled[:n_fraud]:
+        bias[sid], scenario[sid] = random.uniform(0.30, 0.80), "under_reporter"
+    for sid in shuffled[n_fraud : n_fraud + n_sloppy]:
+        bias[sid] = random.choice([random.uniform(0.80, 0.90), random.uniform(1.10, 1.20)])
+        scenario[sid] = "sloppy_honest"
+    for sid in shuffled[n_fraud + n_sloppy :]:
+        bias[sid], scenario[sid] = 1.0, "clean"
 
-    with open(suppliers_file, mode="w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        writer.writerow(["SUPPLIER_ID", "SUPPLIER_NAME", "COUNTRY", "INDUSTRY", "TIER"])
-        for i, sup_id in enumerate(all_supplier_ids, start=1):
-            writer.writerow([
-                sup_id,
-                f"Vendor_{i}",
-                random.choice(countries),
-                random.choice(sectors),
-                random.choice([1, 2, 3]),
-            ])
+    with open(output_dir / "suppliers_5k.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["SUPPLIER_ID", "SUPPLIER_NAME", "COUNTRY", "INDUSTRY", "TIER"])
+        for i, sid in enumerate(ids, start=1):
+            w.writerow([sid, f"Vendor_{i}", random.choice(COUNTRIES), random.choice(SECTORS), random.choice([1, 2, 3])])
 
-    print(f"Created {suppliers_file} ({suppliers_count:,} rows, {len(fraud_suppliers):,} fraudulent suppliers)")
+    with open(output_dir / "supplier_labels.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["SUPPLIER_ID", "IS_ANOMALY", "SCENARIO"])
+        for sid in ids:
+            w.writerow([sid, int(scenario[sid] == "under_reporter"), scenario[sid]])
 
-    # 2. Stream Shipments directly to CSV
-    modes = list(DEFRA_2026_FACTORS.keys())
-    chunk_size = 20000
+    with open(output_dir / "shipments_200k.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["SHIPMENT_ID", "SUPPLIER_ID", "TRANSPORT_MODE", "WEIGHT_TONS", "DISTANCE_KM", "REPORTED_CO2_TONS"])
+        for n in range(1, shipments_count + 1):
+            sid = random.choice(ids)
+            mode = random.choice(MODES)
+            (w_lo, w_hi), (d_lo, d_hi) = RANGES[mode]
+            weight = round(random.uniform(w_lo, w_hi), 2)
+            dist = round(random.uniform(d_lo, d_hi), 2)
+            expected = weight * dist * FACTORS[mode]
+            reported = expected * bias[sid] * random.uniform(0.96, 1.04)
+            w.writerow([f"SHP-{n:07d}", sid, mode, weight, dist, round(reported, 4)])
+            if n % 50_000 == 0:
+                print(f"   ... {n:,} / {shipments_count:,}")
 
-    with open(shipments_file, mode="w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        writer.writerow([
-            "SHIPMENT_ID", "SUPPLIER_ID", "TRANSPORT_MODE",
-            "WEIGHT_TONS", "DISTANCE_KM", "REPORTED_CO2_TONS",
-        ])
-
-        for chunk in range(shipments_count // chunk_size):
-            rows = []
-            for _ in range(chunk_size):
-                sup_id = random.choice(all_supplier_ids)
-                mode = random.choice(modes)
-                weight = round(random.uniform(2.0, 250.0), 2)
-                dist = round(random.uniform(50.0, 9500.0), 2)
-
-                # Expected actual CO2 tonnage (DESNZ / DEFRA 2026)
-                actual_co2 = weight * dist * DEFRA_2026_FACTORS[mode]
-
-                # Fraudulent suppliers systematically under-report by ~80-85%
-                if sup_id in fraud_suppliers:
-                    reported_co2 = actual_co2 * random.uniform(0.15, 0.25)
-                else:
-                    reported_co2 = actual_co2 * random.uniform(0.96, 1.04)
-
-                rows.append([
-                    f"SHP-{uuid.uuid4().hex[:8].upper()}",
-                    sup_id,
-                    mode,
-                    weight,
-                    dist,
-                    round(reported_co2, 4),
-                ])
-            writer.writerows(rows)
-            print(f"   ... Streamed {(chunk + 1) * chunk_size:,} / {shipments_count:,} records")
-
-    elapsed = round(time.time() - start_time, 2)
-    print(f"Dataset generation complete in {elapsed}s! Output files ready.")
+    print(f"Done in {time.time() - start:.1f}s  ({n_fraud} under-reporters, {n_sloppy} sloppy-honest suppliers)")
 
 
 if __name__ == "__main__":
-    generate_ecochain_data()
+    generate()

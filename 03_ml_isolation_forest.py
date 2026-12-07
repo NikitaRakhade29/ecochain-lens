@@ -1,97 +1,68 @@
+"""Scores every supplier (risk_engine.score_suppliers) and writes SUPPLIER_RISK_SCORES back to the warehouse."""
+import argparse
 import os
+from pathlib import Path
 import duckdb
-import pandas as pd
-import snowflake.connector
-from sklearn.ensemble import IsolationForest
+from risk_engine import score_suppliers
+
+BASE = Path(__file__).resolve().parent
+DB_PATH = BASE / "ecochain.db"
+RISK_COLS = ["SUPPLIER_ID", "CO2_DISCREPANCY_PCT", "ML_FLAG", "RISK_SCORE", "RISK_LEVEL"]
 
 
-def run_ml_pipeline():
-    print("Executing Machine Learning Anomaly Detection (Isolation Forest)...")
+def clean_snowflake_account(account: str) -> str:
+    return account.replace("https://", "").replace("http://", "").split(".snowflakecomputing.com")[0].strip("/")
 
-    use_duckdb = os.path.exists("ecochain.db")
 
-    if use_duckdb:
-        print("Connecting to local DuckDB for ML feature extraction...")
-        conn = duckdb.connect("ecochain.db")
+def run_ml_pipeline(engine: str | None = None) -> bool:
+    engine = engine or ("duckdb" if DB_PATH.exists() else "snowflake")
+    print(f"Scoring suppliers (engine: {engine}) ...")
+
+    if engine == "duckdb":
+        if not DB_PATH.exists():
+            print("ecochain.db not found. Run 01_generate_dataset.py and 02_duckdb_fallback.py first.")
+            return False
+        conn = duckdb.connect(str(DB_PATH))
         df = conn.execute("SELECT * FROM SUPPLIER_ANALYTICS").fetchdf()
     else:
-        account = os.getenv("SNOWFLAKE_ACCOUNT", "")
-        user = os.getenv("SNOWFLAKE_USER", "")
-        password = os.getenv("SNOWFLAKE_PASSWORD", "")
+        import snowflake.connector
+        from snowflake.connector.pandas_tools import write_pandas
 
+        account = os.getenv("SNOWFLAKE_ACCOUNT", "")
         if not account:
-            print("No Snowflake credentials or local DuckDB database found. Run 01_generate_dataset.py & 02_duckdb_fallback.py first.")
+            print("No Snowflake credentials found. Use --engine duckdb after running 02_duckdb_fallback.py.")
             return False
 
         conn = snowflake.connector.connect(
-            user=user,
-            password=password,
-            account=account,
+            user=os.getenv("SNOWFLAKE_USER", ""),
+            password=os.getenv("SNOWFLAKE_PASSWORD", ""),
+            account=clean_snowflake_account(account),
             database="ECOCHAIN_DB",
             schema="SCOPE3",
             warehouse="COMPUTE_WH",
         )
-        cursor = conn.cursor()
-        df = cursor.execute("SELECT * FROM SUPPLIER_ANALYTICS").fetch_pandas_all()
+        df = conn.cursor().execute("SELECT * FROM SUPPLIER_ANALYTICS").fetch_pandas_all()
 
-    print(f"Extracted {len(df):,} supplier records. Computing feature matrix...")
-
-    # Feature 1: Discrepancy Percentage
-    df["CO2_DISCREPANCY_PCT"] = (
-        (df["TOTAL_EXPECTED_CO2"] - df["TOTAL_REPORTED_CO2"])
-        / df["TOTAL_EXPECTED_CO2"].replace(0, 1)
-    ) * 100.0
-
-    features = df[[
-        "TOTAL_WEIGHT_TONS",
-        "TOTAL_DISTANCE_KM",
-        "AIR_RATIO",
-        "CO2_DISCREPANCY_PCT",
-    ]].fillna(0)
-
-    # Train Isolation Forest Model (5% expected fraud contamination)
-    model = IsolationForest(n_estimators=200, contamination=0.05, random_state=42)
-    df["ANOMALY_FLAG"] = model.fit_predict(features)
-
-    # Compute standardized Risk Score (0-100) and Risk Level for dashboard consistency
-    df["RISK_SCORE"] = df.apply(
-        lambda r: min(100, max(5, int(max(0, r["CO2_DISCREPANCY_PCT"]) * 1.1 + (25 if r["ANOMALY_FLAG"] == -1 else 0)))),
-        axis=1,
-    )
-    df["RISK_LEVEL"] = df.apply(
-        lambda r: "HIGH RISK"
-        if (r["ANOMALY_FLAG"] == -1 and r["CO2_DISCREPANCY_PCT"] >= 20.0) or r["CO2_DISCREPANCY_PCT"] >= 40.0
-        else ("MEDIUM RISK" if (r["ANOMALY_FLAG"] == -1 or r["CO2_DISCREPANCY_PCT"] >= 15.0) else "LOW RISK"),
-        axis=1,
+    scored = score_suppliers(df)
+    risk_df = scored[RISK_COLS]
+    counts = scored["RISK_LEVEL"].value_counts().to_dict()
+    print(
+        f"Scored {len(scored):,} suppliers -> "
+        f"HIGH {counts.get('HIGH', 0):,} | MEDIUM {counts.get('MEDIUM', 0):,} | LOW {counts.get('LOW', 0):,}"
     )
 
-    flagged_count = len(df[df["RISK_LEVEL"] == "HIGH RISK"])
-    print(f"Isolation Forest ML Flagged {flagged_count:,} High-Risk Greenwashing Suppliers!")
-
-    risk_df = df[["SUPPLIER_ID", "CO2_DISCREPANCY_PCT", "RISK_SCORE", "RISK_LEVEL"]]
-
-    if use_duckdb:
+    if engine == "duckdb":
+        conn.register("risk_df", risk_df)
         conn.execute("CREATE OR REPLACE TABLE SUPPLIER_RISK_SCORES AS SELECT * FROM risk_df")
-        conn.close()
-        print("Saved ML Risk Scores to DuckDB table SUPPLIER_RISK_SCORES!")
     else:
-        cursor.execute(
-            """
-            CREATE OR REPLACE TABLE SUPPLIER_RISK_SCORES (
-                SUPPLIER_ID VARCHAR(50),
-                CO2_DISCREPANCY_PCT FLOAT,
-                RISK_SCORE INT,
-                RISK_LEVEL VARCHAR(50)
-            )
-            """
-        )
-        risk_tuples = risk_df.to_records(index=False).tolist()
-        cursor.executemany("INSERT INTO SUPPLIER_RISK_SCORES VALUES (%s, %s, %s, %s)", risk_tuples)
-        conn.close()
-        print("Saved ML Risk Scores to Snowflake table SUPPLIER_RISK_SCORES!")
+        write_pandas(conn, risk_df, "SUPPLIER_RISK_SCORES", auto_create_table=True, overwrite=True)
 
+    conn.close()
+    print("Saved SUPPLIER_RISK_SCORES.")
     return True
 
 
 if __name__ == "__main__":
-    run_ml_pipeline()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--engine", choices=["duckdb", "snowflake"], help="default: duckdb if ecochain.db exists")
+    run_ml_pipeline(ap.parse_args().engine)
